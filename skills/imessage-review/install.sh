@@ -321,7 +321,7 @@ launchctl enable "gui/$UID/$LAUNCHCTL_LABEL"
 green "  launchd agent bootstrapped ($LAUNCHCTL_LABEL)"
 
 # Older installs built the wrapper inside the bridge; remove those binaries.
-for stale in "$BIN_DIR/claude-cowork-imessage-helper" \
+[[ -L "$BIN_DIR" ]] || for stale in "$BIN_DIR/claude-cowork-imessage-helper" \
     "$BIN_DIR/claude-cowork-imessage-confirm"; do
     if [[ -f "$stale" && ! -L "$stale" ]]; then
         rm -f "$stale"

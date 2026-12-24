@@ -37,8 +37,8 @@ case "$SOURCE_ROOT/" in
     "$BRIDGE_ROOT"/*)
         echo "Error: refusing to install trusted code from inside the bridge folder." >&2
         echo "Cowork can modify files there. Run this installer from a fresh clone:" >&2
-        echo "  git clone https://github.com/jeffhuber/claudecowork-imessage-skill" >&2
-        echo "  claudecowork-imessage-skill/skills/imessage-review/install-hardened.sh \"$BRIDGE_ROOT\"" >&2
+        echo "  git clone https://github.com/jeffhuber/claudecowork-imessage-skill \"\$HOME/claudecowork-imessage-source\"" >&2
+        echo "  \"\$HOME/claudecowork-imessage-source/skills/imessage-review/install-hardened.sh\" \"$BRIDGE_ROOT\"" >&2
         exit 1
         ;;
 esac

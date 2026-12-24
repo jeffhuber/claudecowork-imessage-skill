@@ -164,8 +164,8 @@ Run it from a fresh clone, never from the bridge (Cowork can modify the
 bridge, so the installer refuses to read root-installed code from it):
 
 ```bash
-git clone https://github.com/jeffhuber/claudecowork-imessage-skill.git
-claudecowork-imessage-skill/skills/imessage-review/install-hardened.sh \
+git clone https://github.com/jeffhuber/claudecowork-imessage-skill.git "$HOME/claudecowork-imessage-source"
+"$HOME/claudecowork-imessage-source"/skills/imessage-review/install-hardened.sh \
   "$HOME/Documents/claude-imessage-bridge"
 ```
 
