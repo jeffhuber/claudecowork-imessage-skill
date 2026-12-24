@@ -97,8 +97,7 @@ remaining directories under the user-owned bridge root:
 ```
 
 `<code-root>` is never inside the bridge: standard installs use
-`~/Library/Application Support/ClaudeCoworkIMessage/libexec`, hardened installs
-the root-owned path above.
+`~/Library/Application Support/ClaudeCoworkIMessage/libexec`, hardened the path above.
 Hardened allowlist entries live separately in a root-owned config directory.
 
 ## Request Format

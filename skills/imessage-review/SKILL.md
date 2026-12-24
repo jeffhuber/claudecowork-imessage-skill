@@ -86,8 +86,7 @@ Claude to read iMessages:
 
       ```bash
       git clone https://github.com/jeffhuber/claudecowork-imessage-skill.git "$HOME/claudecowork-imessage-source"
-      "$HOME/claudecowork-imessage-source"/skills/imessage-review/install-hardened.sh \
-        "<bridge folder>"
+      "$HOME/claudecowork-imessage-source"/skills/imessage-review/install-hardened.sh "<bridge folder>"
       # Alternative (no sudo): cd "<bridge folder>" && ./install.sh
       ```
 

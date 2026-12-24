@@ -162,8 +162,7 @@ Run it from a fresh clone, never from the bridge (Cowork can modify it):
 
 ```bash
 git clone https://github.com/jeffhuber/claudecowork-imessage-skill.git "$HOME/claudecowork-imessage-source"
-"$HOME/claudecowork-imessage-source"/skills/imessage-review/install-hardened.sh \
-  "$HOME/Documents/claude-imessage-bridge"
+"$HOME/claudecowork-imessage-source"/skills/imessage-review/install-hardened.sh "$HOME/Documents/claude-imessage-bridge"
 ```
 
 It verifies sources against `shared-core.json` before any `sudo` step, then
