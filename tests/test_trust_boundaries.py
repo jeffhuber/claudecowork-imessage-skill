@@ -203,7 +203,8 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
     def test_refuses_a_bridge_inside_the_source_clone(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claude-imessage-hardened-") as td:
             clone = self._clone(Path(os.path.realpath(td)))
-            for bridge in (clone, clone / "skills" / "imessage-review" / "bin"):
+            for bridge in (clone / "docs", clone / "skills" / "imessage-review" / "bin"):
+                bridge.mkdir(exist_ok=True)
                 with self.subTest(bridge=bridge):
                     result = subprocess.run(
                         ["bash", str(clone / "skills" / "imessage-review" / "install-hardened.sh"),

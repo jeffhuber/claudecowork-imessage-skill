@@ -6,7 +6,8 @@ Mac, then signs them locally:
 
 - Standard and hardened installs use an ad hoc signature by default. This gives
   TCC a stable local CDHash but does not establish publisher identity.
-- `CODESIGN_IDENTITY="Developer ID Application: ..." ./install-hardened.sh`
+- `CODESIGN_IDENTITY="Developer ID Application: ..." ./install-hardened.sh "<bridge folder>"`
+  (from a fresh clone, not the bridge)
   uses a local Developer ID identity and a trusted timestamp when available.
 
 The resulting binaries are **not notarized by this project**. Notarization is an

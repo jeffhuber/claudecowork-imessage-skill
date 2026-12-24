@@ -19,7 +19,7 @@
       "logical_name": "helper.py",
       "path": "skills/imessage-review/bin/helper.py",
       "normalization": "identity",
-      "sha256": "49def52e252e8094d2191ae2e5a0f4653751a17f5f18cce86bed6ead5a7e70a1"
+      "sha256": "c03f1d146ffe9f4359a1c8a38557785597d2891bdcba2c5d4888cab40b9da5fb"
     },
     {
       "logical_name": "send_gate.py",

@@ -23,7 +23,8 @@ if [[ -f "$PLIST_DEST" ]]; then
 fi
 
 # Remove only the files install.sh puts there; never recurse into the tree.
-if [[ -d "$CODE_ROOT/bin" && ! -L "$CODE_ROOT" && ! -L "$CODE_ROOT/bin" ]]; then
+if [[ -d "$CODE_ROOT/bin" && ! -L "$(dirname "$CODE_ROOT")" && ! -L "$CODE_ROOT" &&
+    ! -L "$CODE_ROOT/bin" ]]; then
     for name in helper.py send_gate.py claude-cowork-imessage-helper \
         claude-cowork-imessage-confirm; do
         if [[ -f "$CODE_ROOT/bin/$name" && ! -L "$CODE_ROOT/bin/$name" ]]; then

@@ -790,6 +790,8 @@ def _read_policy_mode() -> str:
             raise UnsafeRuntimePath("read_policy.txt is not owned by the current user or root")
         if metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             raise UnsafeRuntimePath("read_policy.txt must not be group/world-writable")
+        if metadata.st_uid == 0 and metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise UnsafeRuntimePath("root-owned read_policy.txt has group/world permissions")
         if metadata.st_size > READ_POLICY_MAX_BYTES:
             raise UnsafeRuntimePath("read_policy.txt is too large")
         data = os.read(fd, READ_POLICY_MAX_BYTES + 1)
