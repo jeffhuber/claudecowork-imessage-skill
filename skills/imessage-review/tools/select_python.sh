@@ -65,3 +65,9 @@ find_supported_python() {
     done
     return 1
 }
+
+# Succeeds only if shared-core.json ($2) lists all four FDA-trusted core sources.
+imessage_manifest_covers_core() {
+    "$1" -I -c 'import json, sys; listed = {f.get("path") for f in json.load(open(sys.argv[1])).get("files", [])}
+sys.exit(not {"skills/imessage-review/bin/" + n for n in ("helper.py", "send_gate.py", "imessage_helper.c", "confirm_imessage_send.m")} <= listed)' "$2"
+}

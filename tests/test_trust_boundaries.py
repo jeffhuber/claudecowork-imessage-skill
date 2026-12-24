@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import shutil
@@ -19,10 +20,10 @@ SECRET = "TOP-SECRET-MAIL-CONTENT-4242"
 
 
 class ReadPolicySymlinkTests(unittest.TestCase):
-    def _load(self, bridge: Path, mode: str) -> tuple[object, str]:
+    def _load(self, bridge: Path, mode: str, override: str = "runtime") -> tuple[object, str]:
         contacts = bridge / "contacts"
         log_path = bridge / "control" / "log.txt"
-        env = {k: v for k, v in os.environ.items() if k != "COWORK_IMESSAGE_READ_POLICY"}
+        env = dict(os.environ, COWORK_IMESSAGE_READ_POLICY=override)
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.multiple(
             helper,
             WRAPPER_MODE=mode,
@@ -71,6 +72,8 @@ class ReadPolicySymlinkTests(unittest.TestCase):
             policy, log_text = self._load(bridge, "baked")
             self.assertEqual((policy.mode, policy.blocklist, policy.allowlist), ("allowlist", (), ()))
             self.assertIn("read_policy.txt rejected", log_text)
+            policy, _ = self._load(bridge, "baked", override="blocklist")
+            self.assertEqual((policy.mode, policy.blocklist), ("blocklist", ()))
 
     def test_invalid_read_policy_value_is_never_logged(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -133,26 +136,39 @@ def _clone(root: Path) -> Path:
 
 @unittest.skipUnless(Path("/usr/bin/python3").exists(), "/usr/bin/python3 is required")
 class StandardInstallerCodeRootTests(unittest.TestCase):
-    def test_refuses_tampered_sources_in_a_clone(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="claude-imessage-install-") as td:
-            root = Path(os.path.realpath(td))
-            skill = _clone(root) / "skills" / "imessage-review"
-            with (skill / "bin" / "send_gate.py").open("a") as handle:
-                handle.write("#")
-            result, home = _run_standard_install(root, skill / "install.sh")
-            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            self.assertIn("do not match shared-core.json", result.stderr)
-            self.assertFalse((home / "Library" / "Application Support").exists())
+    def test_refuses_tampered_or_unlisted_sources_in_a_clone(self) -> None:
+        for drop_entry in (False, True):
+            with self.subTest(drop_entry=drop_entry), tempfile.TemporaryDirectory(prefix="claude-imessage-") as td:
+                root = Path(os.path.realpath(td))
+                clone = _clone(root)
+                skill = clone / "skills" / "imessage-review"
+                if drop_entry:
+                    manifest = json.loads((clone / "shared-core.json").read_text())
+                    manifest["files"] = [f for f in manifest["files"] if not f["path"].endswith("send_gate.py")]
+                    (clone / "shared-core.json").write_text(json.dumps(manifest))
+                with (skill / "bin" / "send_gate.py").open("a") as handle:
+                    handle.write("#")
+                result, home = _run_standard_install(root, skill / "install.sh")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("do not match shared-core.json", result.stderr)
+                self.assertFalse((home / "Library" / "Application Support").exists())
+
+    def test_doctor_standard_defaults_to_the_libexec_code_root(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            result = subprocess.run(
+                [sys.executable, str(SKILL_ROOT / "tools" / "doctor.py"), "--bridge", td, "--standard", "--json",
+                 "--skip-launchd", "--skip-codesign", "--skip-chat-db"],
+                capture_output=True, text=True, check=False, env=dict(os.environ, HOME=td),
+            )
+            detail = json.loads(result.stdout)["checks"]["code_root"]["detail"]
+            self.assertTrue(detail.startswith(f"{td}/Library/Application Support/ClaudeCoworkIMessage/libexec "))
 
     def test_wrapper_runs_code_outside_the_bridge(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claude-imessage-install-") as td:
             root = Path(os.path.realpath(td))
             bridge = root / "unrelated" / "bridge"
             (root / "shared-core.json").write_text("{}")  # manifest of an unrelated checkout
-            boot = subprocess.run(
-                ["bash", str(SKILL_ROOT / "bootstrap.sh"), str(bridge)],
-                capture_output=True, text=True, check=False,
-            )
+            boot = subprocess.run(["bash", str(SKILL_ROOT / "bootstrap.sh"), str(bridge)], capture_output=True, text=True)
             self.assertEqual(boot.returncode, 0, boot.stderr)
             result, home = _run_standard_install(root, bridge / "install.sh")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -172,7 +188,6 @@ class StandardInstallerCodeRootTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o500)
             for path in (code_bin, code_bin.parent, code_bin.parent.parent):
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700)
-
             plist_path = home / "Library" / "LaunchAgents" / "com.jeffhuber.claudecowork-imessage.plist"
             with plist_path.open("rb") as handle:
                 plist = plistlib.load(handle)
@@ -196,14 +211,10 @@ class PythonProbeIsolationTests(unittest.TestCase):
 
 
 class HardenedInstallerSourceTrustTests(unittest.TestCase):
-
     def test_refuses_to_run_from_inside_the_bridge(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claude-imessage-hardened-") as td:
             bridge = Path(os.path.realpath(td)) / "bridge"
-            boot = subprocess.run(
-                ["bash", str(SKILL_ROOT / "bootstrap.sh"), str(bridge)],
-                capture_output=True, text=True, check=False,
-            )
+            boot = subprocess.run(["bash", str(SKILL_ROOT / "bootstrap.sh"), str(bridge)], capture_output=True, text=True)
             self.assertEqual(boot.returncode, 0, boot.stderr)
             for args in ([str(bridge)], []):
                 with self.subTest(args=args):
@@ -221,11 +232,8 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
             for bridge in (clone / "docs", clone / "skills" / "imessage-review" / "bin"):
                 bridge.mkdir(exist_ok=True)
                 with self.subTest(bridge=bridge):
-                    result = subprocess.run(
-                        ["bash", str(clone / "skills" / "imessage-review" / "install-hardened.sh"),
-                         str(bridge)],
-                        capture_output=True, text=True, check=False,
-                    )
+                    script = clone / "skills" / "imessage-review" / "install-hardened.sh"
+                    result = subprocess.run(["bash", str(script), str(bridge)], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("must not be inside the source clone", result.stderr)
 
@@ -250,10 +258,8 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
                 if tamper:
                     with (clone / "skills" / "imessage-review" / "bin" / "helper.py").open("a") as handle:
                         handle.write("#")
-                result = subprocess.run(
-                    ["bash", str(clone / "skills" / "imessage-review" / "install-hardened.sh"), str(bridge)],
-                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
-                )
+                script = clone / "skills" / "imessage-review" / "install-hardened.sh"
+                result = subprocess.run(["bash", str(script), str(bridge)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(error, result.stderr)
                 self.assertNotIn("Requesting administrator access", result.stdout)

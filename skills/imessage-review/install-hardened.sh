@@ -36,9 +36,7 @@ shopt -s nocasematch
 case "$SOURCE_ROOT/" in
     "$BRIDGE_ROOT"/*)
         echo "Error: refusing to install trusted code from inside the bridge folder." >&2
-        echo "Cowork can modify files there. Run this installer from a fresh clone:" >&2
-        echo "  git clone https://github.com/jeffhuber/claudecowork-imessage-skill \"\$HOME/claudecowork-imessage-source\"" >&2
-        echo "  \"\$HOME/claudecowork-imessage-source/skills/imessage-review/install-hardened.sh\" \"$BRIDGE_ROOT\"" >&2
+        echo "Cowork can modify files there. Run this installer from a fresh clone (see README)." >&2
         exit 1
         ;;
 esac
@@ -133,18 +131,7 @@ for path in \
     fi
 done
 
-# Refuse to continue unless the helper, send gate, wrapper, and dialog sources
-# match the reviewed shared-core SHA-256 manifest.
-if ! "$PYTHON3_PATH" -I - "$SHARED_CORE_MANIFEST" <<'PYCHECK' ||
-import json, sys
-required = {
-    f"skills/imessage-review/bin/{name}"
-    for name in ("helper.py", "send_gate.py", "imessage_helper.c", "confirm_imessage_send.m")
-}
-with open(sys.argv[1], encoding="utf-8") as handle:
-    listed = {entry.get("path") for entry in json.load(handle).get("files", [])}
-raise SystemExit(0 if required <= listed else 1)
-PYCHECK
+if ! imessage_manifest_covers_core "$PYTHON3_PATH" "$SHARED_CORE_MANIFEST" ||
     ! "$PYTHON3_PATH" -I "$SHARED_CORE_CHECKER" "$REPO_ROOT" >/dev/null; then
     echo "Error: source files do not match $SHARED_CORE_MANIFEST; refusing to install." >&2
     echo "Re-clone the repository and run the installer from the fresh clone." >&2

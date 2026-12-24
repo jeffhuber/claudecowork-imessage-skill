@@ -6,8 +6,7 @@ reported by the `status` action.
 
 ## Unreleased
 
-- Security: `install.sh` installs code in `~/Library/Application Support/ClaudeCoworkIMessage/libexec`,
-  not the bridge (re-grant Full Disk Access to the new wrapper path).
+- Security: `install.sh` installs code in `~/Library/Application Support/ClaudeCoworkIMessage/libexec`, not the bridge (re-grant FDA).
 - Security: installers run from a clone verify `shared-core.json`; hardened refuses the bridge.
 - Security: `read_policy.txt` is opened without following symlinks and never logged.
 

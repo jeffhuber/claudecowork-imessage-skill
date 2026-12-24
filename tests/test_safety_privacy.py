@@ -907,8 +907,8 @@ class Core5aTests(unittest.TestCase):
             fake_stat.st_uid = 0  # root
             fake_stat.st_size = original_stat.st_size
             
-            # Patch Path.lstat at the module level where _load_list calls it
-            with mock.patch('pathlib.Path.lstat', return_value=fake_stat):
+            # Patch os.fstat where _load_list checks the opened file
+            with mock.patch.object(helper.os, "fstat", return_value=fake_stat):
                 entries = helper._load_list(allowlist_path, require_uid_owner=True)
             
             # Root-owned should satisfy uid check (not be rejected)

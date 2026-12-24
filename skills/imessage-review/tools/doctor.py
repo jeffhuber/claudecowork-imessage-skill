@@ -43,7 +43,8 @@ def run(command: list[str]) -> subprocess.CompletedProcess[str]:
 
 def inspect_install(args: argparse.Namespace) -> dict[str, Any]:
     bridge = absolute_path_preserving_dotdot(args.bridge)
-    code_root = absolute_path_preserving_dotdot(args.code_root or bridge)
+    standard_root = pathlib.Path.home() / "Library/Application Support/ClaudeCoworkIMessage/libexec"
+    code_root = absolute_path_preserving_dotdot(args.code_root or (standard_root if args.standard else bridge))
     hardened = code_root != bridge and not args.standard
     expected_code_uid = 0 if hardened else os.getuid()
     checks: dict[str, dict[str, str]] = {}

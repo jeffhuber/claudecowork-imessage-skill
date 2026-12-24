@@ -741,9 +741,22 @@ class PrivacyPolicy:
 
 def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: bool = False) -> tuple[str, ...]:
     try:
-        metadata = path.lstat()
+        parent_flags = _DIR_OPEN_FLAGS & ~os.O_NOFOLLOW
+        dir_fd = _open_policy_dir() if path.parent == POLICY_ROOT else os.open(str(path.parent), parent_flags)
+        try:
+            fd = os.open(path.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+        finally:
+            os.close(dir_fd)
     except FileNotFoundError:
         return ()
+    except (OSError, UnsafeRuntimePath) as exc:
+        log(f"privacy policy rejected: {path} could not be opened safely ({type(exc).__name__})")
+        return ()
+    try:
+        metadata = os.fstat(fd)
+        data = b"".join(iter(lambda: os.read(fd, 1 << 16), b"")) if stat.S_ISREG(metadata.st_mode) else b""
+    finally:
+        os.close(fd)
     if not stat.S_ISREG(metadata.st_mode):
         log(f"privacy policy rejected: {path} must be a regular file")
         return ()
@@ -767,7 +780,7 @@ def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: 
             log(f"privacy policy rejected: {path} must not be group/world-writable")
             return ()
     out = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in data.decode("utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -776,10 +789,6 @@ def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: 
 
 
 READ_POLICY_MAX_BYTES = 64
-
-
-class UnsafePolicyDirectory(UnsafeRuntimePath):
-    """The policy directory itself, not just read_policy.txt, failed a no-follow open."""
 
 
 def _open_policy_dir() -> int:
@@ -805,12 +814,7 @@ def _open_policy_dir() -> int:
 
 def _read_policy_mode() -> str:
     """Read read_policy.txt without following symlinks or trusting its content."""
-    try:
-        dir_fd = _open_policy_dir()
-    except FileNotFoundError:
-        raise
-    except (OSError, UnsafeRuntimePath) as exc:
-        raise UnsafePolicyDirectory(str(exc)) from exc
+    dir_fd = _open_policy_dir()
     try:
         fd = os.open(READ_POLICY_PATH.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
     finally:
@@ -838,7 +842,6 @@ def load_privacy_policy() -> PrivacyPolicy:
     if bridge_role() == "manager":
         return PrivacyPolicy(mode="blocklist", blocklist=(), allowlist=())
 
-    untrusted_dir = None
     mode_override = os.environ.get("COWORK_IMESSAGE_READ_POLICY", "runtime")
     if mode_override in ("allowlist", "blocklist"):
         mode = mode_override
@@ -853,8 +856,6 @@ def load_privacy_policy() -> PrivacyPolicy:
             reason = str(exc) if isinstance(exc, UnsafeRuntimePath) else type(exc).__name__
             log(f"read_policy.txt rejected ({reason}); failing closed in allowlist mode")
             mode = "allowlist"
-            if isinstance(exc, UnsafePolicyDirectory):
-                untrusted_dir = POLICY_ROOT
 
         if mode not in ("allowlist", "blocklist"):
             log("invalid read policy value; failing closed in allowlist mode")
@@ -863,15 +864,10 @@ def load_privacy_policy() -> PrivacyPolicy:
     require_root = os.environ.get("COWORK_IMESSAGE_REQUIRE_ROOT_POLICY") == "1"
     # Product mode: policy files must be uid-owned and not group/world-writable
     require_uid = WRAPPER_MODE == "product"
-
-    def load(path: Path, **kwargs: bool) -> tuple[str, ...]:
-        # Never read lists through a policy directory that was just rejected.
-        return () if path.parent == untrusted_dir else _load_list(path, **kwargs)
-
     return PrivacyPolicy(
         mode=mode,
-        blocklist=load(BLOCKLIST_PATH, require_uid_owner=require_uid),
-        allowlist=load(ALLOWLIST_PATH, require_root_owner=require_root, require_uid_owner=require_uid),
+        blocklist=_load_list(BLOCKLIST_PATH, require_uid_owner=require_uid),
+        allowlist=_load_list(ALLOWLIST_PATH, require_root_owner=require_root, require_uid_owner=require_uid),
     )
 
 
