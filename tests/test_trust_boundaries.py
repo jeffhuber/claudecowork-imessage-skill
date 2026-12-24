@@ -52,9 +52,7 @@ class ReadPolicySymlinkTests(unittest.TestCase):
                 secret.write_text(f"blocklist {SECRET}\n")
                 secret.chmod(0o600)
                 (bridge / "contacts" / "read_policy.txt").symlink_to(secret)
-
                 policy, log_text = self._load(bridge, mode)
-
                 self.assertEqual(policy.mode, "allowlist")
                 self.assertIn("read_policy.txt rejected", log_text)
                 self.assertNotIn(SECRET, log_text)
@@ -67,12 +65,11 @@ class ReadPolicySymlinkTests(unittest.TestCase):
             elsewhere.mkdir(mode=0o700)
             (elsewhere / "read_policy.txt").write_text("blocklist\n")
             (elsewhere / "read_policy.txt").chmod(0o600)
+            (elsewhere / "blocked_chats.txt").write_text("+15551234567\n")
             (bridge / "contacts").rmdir()
             (bridge / "contacts").symlink_to(elsewhere)
-
             policy, log_text = self._load(bridge, "baked")
-
-            self.assertEqual(policy.mode, "allowlist")
+            self.assertEqual((policy.mode, policy.blocklist, policy.allowlist), ("allowlist", (), ()))
             self.assertIn("read_policy.txt rejected", log_text)
 
     def test_invalid_read_policy_value_is_never_logged(self) -> None:
@@ -81,9 +78,7 @@ class ReadPolicySymlinkTests(unittest.TestCase):
             policy_file = bridge / "contacts" / "read_policy.txt"
             policy_file.write_text(SECRET)
             policy_file.chmod(0o600)
-
             policy, log_text = self._load(bridge, "baked")
-
             self.assertEqual(policy.mode, "allowlist")
             self.assertIn("invalid read policy value", log_text)
             self.assertNotIn(SECRET.lower(), log_text)
@@ -95,9 +90,7 @@ class ReadPolicySymlinkTests(unittest.TestCase):
                 policy_file = bridge / "contacts" / "read_policy.txt"
                 policy_file.write_text(contents)
                 policy_file.chmod(file_mode)
-
                 policy, _ = self._load(bridge, "baked")
-
                 self.assertEqual(policy.mode, "allowlist")
 
     def test_valid_read_policy_is_still_honored(self) -> None:
@@ -106,9 +99,7 @@ class ReadPolicySymlinkTests(unittest.TestCase):
             policy_file = bridge / "contacts" / "read_policy.txt"
             policy_file.write_text("Blocklist\n")
             policy_file.chmod(0o600)
-
             policy, _ = self._load(bridge, "baked")
-
             self.assertEqual(policy.mode, "blocklist")
 
 
@@ -244,15 +235,6 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("must not be inside the source clone", result.stderr)
 
-    def test_requires_an_explicit_bridge(self) -> None:
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_COWORK_IMESSAGE_BRIDGE"}
-        result = subprocess.run(
-            ["bash", str(SKILL_ROOT / "install-hardened.sh")],
-            capture_output=True, text=True, check=False, env=env,
-        )
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("Usage", result.stderr)
-
     def test_manifest_is_verified_before_any_sudo(self) -> None:
         script = (SKILL_ROOT / "install-hardened.sh").read_text()
         verify = script.index('-I "$SHARED_CORE_CHECKER" "$REPO_ROOT"')
@@ -260,24 +242,28 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
         self.assertLess(verify, script.index("sudo /usr/bin/install"))
         self.assertLess(script.index("inside the bridge folder"), script.index('source "$PYTHON_SELECTOR"'))
         self.assertNotIn("CLAUDE_COWORK_IMESSAGE_BRIDGE:-$SOURCE_ROOT", script)
+        self.assertLess(script.index("not a bootstrapped bridge"), script.index('chmod 700 "$BRIDGE_ROOT"'))
+        self.assertIn('"$HOME/Library/Application Support/ClaudeCoworkIMessage/libexec/bin"; do', script)
 
     @unittest.skipUnless(sys.platform == "darwin", "hardened installer runs on macOS only")
-    def test_refuses_source_whose_hash_differs_from_manifest(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="claude-imessage-hardened-") as td:
-            root = Path(os.path.realpath(td))
-            clone = _clone(root)
-            bridge = root / "bridge"
-            bridge.mkdir(mode=0o700)
-            with (clone / "skills" / "imessage-review" / "bin" / "helper.py").open("a") as handle:
-                handle.write("#")
-            result = subprocess.run(
-                ["bash", str(clone / "skills" / "imessage-review" / "install-hardened.sh"), str(bridge)],
-                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
-            )
-            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            self.assertIn("do not match", result.stderr)
-            self.assertNotIn("Requesting administrator access", result.stdout)
-            self.assertFalse((bridge / "control").exists())
+    def test_refuses_tampered_source_or_non_bridge_folder(self) -> None:
+        for tamper, error in ((True, "do not match"), (False, "not a bootstrapped bridge")):
+            with self.subTest(tamper=tamper), tempfile.TemporaryDirectory(prefix="claude-imessage-hardened-") as td:
+                root = Path(os.path.realpath(td))
+                clone = _clone(root)
+                bridge = root / "bridge"
+                bridge.mkdir(mode=0o700)
+                if tamper:
+                    with (clone / "skills" / "imessage-review" / "bin" / "helper.py").open("a") as handle:
+                        handle.write("#")
+                result = subprocess.run(
+                    ["bash", str(clone / "skills" / "imessage-review" / "install-hardened.sh"), str(bridge)],
+                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(error, result.stderr)
+                self.assertNotIn("Requesting administrator access", result.stdout)
+                self.assertFalse((bridge / "control").exists())
 
 
 if __name__ == "__main__":

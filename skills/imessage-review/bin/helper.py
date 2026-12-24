@@ -829,6 +829,7 @@ def load_privacy_policy() -> PrivacyPolicy:
     if bridge_role() == "manager":
         return PrivacyPolicy(mode="blocklist", blocklist=(), allowlist=())
 
+    untrusted_dir = None
     mode_override = os.environ.get("COWORK_IMESSAGE_READ_POLICY", "runtime")
     if mode_override in ("allowlist", "blocklist"):
         mode = mode_override
@@ -842,7 +843,7 @@ def load_privacy_policy() -> PrivacyPolicy:
         except (OSError, UnsafeRuntimePath, UnicodeDecodeError) as exc:
             reason = str(exc) if isinstance(exc, UnsafeRuntimePath) else type(exc).__name__
             log(f"read_policy.txt rejected ({reason}); failing closed in allowlist mode")
-            mode = "allowlist"
+            mode, untrusted_dir = "allowlist", POLICY_ROOT
 
         if mode not in ("allowlist", "blocklist"):
             log("invalid read policy value; failing closed in allowlist mode")
@@ -851,10 +852,15 @@ def load_privacy_policy() -> PrivacyPolicy:
     require_root = os.environ.get("COWORK_IMESSAGE_REQUIRE_ROOT_POLICY") == "1"
     # Product mode: policy files must be uid-owned and not group/world-writable
     require_uid = WRAPPER_MODE == "product"
+
+    def load(path: Path, **kwargs: bool) -> tuple[str, ...]:
+        # Never read lists through a policy directory that was just rejected.
+        return () if path.parent == untrusted_dir else _load_list(path, **kwargs)
+
     return PrivacyPolicy(
         mode=mode,
-        blocklist=_load_list(BLOCKLIST_PATH, require_uid_owner=require_uid),
-        allowlist=_load_list(ALLOWLIST_PATH, require_root_owner=require_root, require_uid_owner=require_uid),
+        blocklist=load(BLOCKLIST_PATH, require_uid_owner=require_uid),
+        allowlist=load(ALLOWLIST_PATH, require_root_owner=require_root, require_uid_owner=require_uid),
     )
 
 

@@ -151,6 +151,10 @@ PYCHECK
     exit 1
 fi
 
+if [[ "$BRIDGE_ROOT" == / || "$BRIDGE_ROOT" -ef "$HOME" || ! -d "$BRIDGE_ROOT/contacts" ]]; then
+    echo "Error: not a bootstrapped bridge folder (no contacts/): $BRIDGE_ROOT" >&2
+    exit 1
+fi
 for path in "$BRIDGE_ROOT/control" "$BRIDGE_ROOT/control/requests" \
     "$BRIDGE_ROOT/control/responses" "$BRIDGE_ROOT/contacts"; do
     require_safe_runtime_entry "$path" directory
@@ -289,14 +293,15 @@ fi
 launchctl bootstrap "gui/$UID" "$PLIST_DEST"
 launchctl enable "gui/$UID/$LABEL"
 
-# Older standard installs built an FDA wrapper inside the bridge; remove it.
-[[ -L "$BRIDGE_ROOT/bin" ]] || for stale in \
-    "$BRIDGE_ROOT/bin/claude-cowork-imessage-helper" \
-    "$BRIDGE_ROOT/bin/claude-cowork-imessage-confirm"; do
-    if [[ -f "$stale" && ! -L "$stale" ]]; then
-        rm -f "$stale"
-        echo "  removed old in-bridge binary $stale (revoke its old FDA entry)"
-    fi
+# Older standard installs built an FDA wrapper in the bridge or per-user libexec; remove it.
+for stale_bin in "$BRIDGE_ROOT/bin" "$HOME/Library/Application Support/ClaudeCoworkIMessage/libexec/bin"; do
+    [[ -L "$stale_bin" ]] && continue
+    for stale in "$stale_bin/claude-cowork-imessage-helper" "$stale_bin/claude-cowork-imessage-confirm"; do
+        if [[ -f "$stale" && ! -L "$stale" ]]; then
+            rm -f "$stale"
+            echo "  removed old standard-install binary $stale (revoke its old FDA entry)"
+        fi
+    done
 done
 
 cat <<EOF

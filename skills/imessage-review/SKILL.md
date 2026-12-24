@@ -91,8 +91,6 @@ Claude to read iMessages:
       # Alternative (no sudo): cd "<bridge folder>" && ./install.sh
       ```
 
-      Both installers place the code the wrapper runs outside the bridge.
-
    c. When the installer prints FDA instructions, guide the user through:
       System Settings → Privacy & Security → Full Disk Access → + →
       paste the exact wrapper path printed.
