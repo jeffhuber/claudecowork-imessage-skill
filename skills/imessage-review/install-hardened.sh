@@ -188,7 +188,7 @@ if [[ ! -e "$ALLOWLIST" ]]; then
     sudo /usr/bin/install -o root -g wheel -m 600 \
         "$SOURCE_ROOT/contacts/allowed_chats.txt.template" "$ALLOWLIST"
 fi
-if ! "$PYTHON3_PATH" - "$ALLOWLIST" <<'PYCHECK'; then
+if ! "$PYTHON3_PATH" -I - "$ALLOWLIST" <<'PYCHECK'; then
 import os
 import stat
 import sys
@@ -251,7 +251,7 @@ sudo /usr/bin/install -o root -g wheel -m 555 \
     "$SOURCE_ROOT/tools/configure_allowlist.py" "$CODE_ROOT/tools/configure_allowlist.py"
 
 mkdir -p "$(dirname "$PLIST_DEST")"
-"$PYTHON3_PATH" - "$CODE_ROOT" "$BRIDGE_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
+"$PYTHON3_PATH" -I - "$CODE_ROOT" "$BRIDGE_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
 import sys
 import xml.etree.ElementTree as ET
 
@@ -266,7 +266,7 @@ PYGEN
 chmod 644 "$PLIST_DEST"
 
 if [[ -e "$LEGACY_PLIST" || -L "$LEGACY_PLIST" ]]; then
-    if "$PYTHON3_PATH" "$LEGACY_MIGRATOR" \
+    if "$PYTHON3_PATH" -I "$LEGACY_MIGRATOR" \
         --plist "$LEGACY_PLIST" \
         --program "$LEGACY_WRAPPER" \
         --watch "$BRIDGE_ROOT/control/requests"; then
