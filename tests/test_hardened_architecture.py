@@ -142,6 +142,109 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_read_allowed("alice@example.com", "", policy))
         self.assertFalse(helper.is_read_allowed("alice@example.com.evil", "", policy))
 
+    def test_phone_allowlist_enforces_handle_type_and_full_e164(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+15552345678",), blocklist=()
+        )
+        self.assertTrue(helper.is_read_allowed("+15552345678", "", policy))
+        self.assertTrue(helper.is_read_allowed("555-234-5678", "", policy))
+        self.assertTrue(helper.is_read_allowed("tel:+15552345678(smsfp)", "", policy))
+        # Must not match email or group ID sharing last 10 digits
+        self.assertFalse(helper.is_read_allowed("5552345678@evil.example", "", policy))
+        self.assertFalse(helper.is_read_allowed("chat5552345678", "", policy))
+        # Must not match foreign country code sharing last 10 digits
+        self.assertFalse(helper.is_read_allowed("+445552345678", "", policy))
+        self.assertFalse(helper.is_read_allowed("00445552345678", "", policy))
+
+        # Email entries with digits must not match phone handles
+        email_policy = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("5552345678@example.com",), blocklist=()
+        )
+        self.assertFalse(helper.is_read_allowed("+15552345678", "", email_policy))
+
+    def test_bare_ambiguous_allowlist_entries_do_not_authorize(self) -> None:
+        # Non-NANP bare number and invalid NANP exchange (0/1) cannot authorize
+        for bad_entry, handle in (
+            ("11 91234 5678", "+11912345678"),
+            ("415-155-1234", "415-155-1234"),
+            ("12345678", "12345678"),
+        ):
+            policy = helper.PrivacyPolicy(mode="allowlist", allowlist=(bad_entry,), blocklist=())
+            self.assertFalse(helper.is_read_allowed(handle, "", policy), bad_entry)
+
+    def test_short_international_and_trunk_zero_phone_matching(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist",
+            allowlist=("+298 123456", "+44 (0)20 7946 0958", "+39 (0)6 1234 5678"),
+            blocklist=(),
+        )
+        self.assertTrue(helper.is_read_allowed("00298123456", "", policy))
+        self.assertTrue(helper.is_read_allowed("+442079460958", "", policy))
+        # Italian significant leading 0 is preserved
+        self.assertTrue(helper.is_read_allowed("+390612345678", "", policy))
+        self.assertFalse(helper.is_read_allowed("+39612345678", "", policy))
+
+        # validate_send_recipient accepts short +CC and rejects too-short/bare
+        self.assertEqual(helper.validate_send_recipient("+298 123456"), "+298 123456")
+        with self.assertRaises(ValueError):
+            helper.validate_send_recipient("+29812")
+        with self.assertRaises(ValueError):
+            helper.validate_send_recipient("298123456")
+
+    def test_blocklist_phone_matching_fails_closed_without_cross_type_match(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="blocklist",
+            allowlist=(),
+            blocklist=("+1 555 123 4567 (bob@work)", "+44 7700 900123"),
+        )
+        self.assertTrue(helper.is_blocked("+15551234567", "", policy))
+        self.assertTrue(helper.is_blocked("*675551234567", "", policy))
+        self.assertTrue(helper.is_blocked("07700 900123", "", policy))
+        # Blocklist phone entries never match emails or group IDs
+        self.assertFalse(helper.is_blocked("5551234567@example.com", "", policy))
+        self.assertFalse(helper.is_blocked("chat5551234567", "", policy))
+
+    def test_contacts_visibility_and_chat_filter_enforce_handle_types(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+15551234567",), blocklist=()
+        )
+        contacts = {
+            "+15551234567": "US Alice",
+            "+445551234567": "UK Alice",
+            "5551234567@evil.example": "Evil Alice",
+        }
+        visible = helper.filter_contacts(contacts, policy)
+        self.assertEqual(visible, {"+15551234567": "US Alice"})
+
+        lookup = helper.action_contacts_lookup({"name": "Alice"}, None, contacts, policy)
+        self.assertEqual(
+            lookup["matches"],
+            [{"name": "US Alice", "phone": "+15551234567", "phone_last10": "5551234567"}],
+        )
+
+        # chat_filter_matches enforces handle type and E.164 for qualified queries
+        self.assertTrue(helper.chat_filter_matches("+15551234567", "", "+15551234567"))
+        self.assertFalse(helper.chat_filter_matches("5551234567@evil.example", "", "+15551234567"))
+        self.assertFalse(helper.chat_filter_matches("+445551234567", "", "+15551234567"))
+        self.assertTrue(helper.chat_filter_matches("262966", "", "262966"))
+        self.assertFalse(helper.chat_filter_matches("262966@example.com", "", "262966"))
+
+    def test_configure_allowlist_validates_country_code_for_non_nanp(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "claudecowork_configure_allowlist",
+            SKILL_ROOT / "tools" / "configure_allowlist.py",
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod.validate_entry("+298 123456"), "+298 123456")
+        self.assertEqual(mod.validate_entry("415-555-1234"), "415-555-1234")
+        with self.assertRaises(ValueError):
+            mod.validate_entry("11 91234 5678")
+        with self.assertRaises(ValueError):
+            mod.validate_entry("415-155-1234")
+
     def test_disallowed_contact_metadata_is_not_resolved(self) -> None:
         policy = helper.PrivacyPolicy(mode="allowlist", allowlist=(), blocklist=())
         contacts = {"alice@example.com": "Alice Example"}
