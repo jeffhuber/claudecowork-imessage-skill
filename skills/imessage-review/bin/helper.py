@@ -771,10 +771,10 @@ def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: 
         dir_fd = _open_policy_dir() if path.parent == POLICY_ROOT else os.open(str(path.parent), parent_flags)
         try:
             fd = os.open(path.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+        except FileNotFoundError:  # only a missing list file is empty; a missing folder is unsafe
+            return ()
         finally:
             os.close(dir_fd)
-    except FileNotFoundError:
-        return ()
     except (OSError, UnsafeRuntimePath) as exc:
         log(f"privacy policy rejected: {path} could not be opened safely ({type(exc).__name__})")
         ok = False

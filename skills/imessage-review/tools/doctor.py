@@ -45,7 +45,7 @@ def inspect_install(args: argparse.Namespace) -> dict[str, Any]:
     bridge = absolute_path_preserving_dotdot(args.bridge)
     standard_root = pathlib.Path.home() / "Library/Application Support/ClaudeCoworkIMessage/libexec"
     code_root = absolute_path_preserving_dotdot(args.code_root or standard_root)
-    hardened = args.code_root is not None and code_root != bridge and not args.standard
+    hardened = args.code_root is not None and not args.standard and code_root.resolve() not in (bridge.resolve(), standard_root.resolve())
     expected_code_uid = 0 if hardened else os.getuid()
     checks: dict[str, dict[str, str]] = {}
 

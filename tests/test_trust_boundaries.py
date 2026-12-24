@@ -73,6 +73,9 @@ class ReadPolicySymlinkTests(unittest.TestCase):
     def test_unsafe_blocklist_fails_closed_and_is_checked_before_reading(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             bridge = self._bridge(td)
+            (bridge / "contacts").rename(bridge / "gone")
+            self.assertEqual(self._load(bridge, "baked", override="blocklist")[0].mode, "allowlist")
+            (bridge / "gone").rename(bridge / "contacts")
             (bridge / "contacts" / "blocked_chats.txt").symlink_to(Path(td) / "elsewhere")
             policy, _ = self._load(bridge, "baked", override="blocklist")
             self.assertEqual((policy.mode, policy.blocklist, policy.allowlist), ("allowlist", (), ()))
@@ -81,20 +84,9 @@ class ReadPolicySymlinkTests(unittest.TestCase):
             with mock.patch.object(helper, "log"), mock.patch.object(helper.os, "read", side_effect=AssertionError):
                 self.assertEqual(helper._load_list(bridge / "contacts" / "allowed_chats.txt", require_uid_owner=True), ())
 
-    def test_invalid_read_policy_value_is_never_logged(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            bridge = self._bridge(td)
-            policy_file = bridge / "contacts" / "read_policy.txt"
-            policy_file.write_text(SECRET)
-            policy_file.chmod(0o600)
-            policy, log_text = self._load(bridge, "baked")
-            self.assertEqual(policy.mode, "allowlist")
-            self.assertIn("invalid read policy value", log_text)
-            self.assertNotIn(SECRET.lower(), log_text)
-
     def test_unsafe_read_policy_fails_closed_but_keeps_blocklist(self) -> None:
         cases = (("blocklist\n", 0o620, "allowlist"), ("blocklist" + " " * 100, 0o600, "allowlist"),
-                 (b"\xff", 0o600, "allowlist"), ("Blocklist\n", 0o600, "blocklist"))
+                 (b"\xff", 0o600, "allowlist"), (SECRET, 0o600, "allowlist"), ("Blocklist\n", 0o600, "blocklist"))
         for contents, file_mode, expected in cases:
             with self.subTest(contents=contents), tempfile.TemporaryDirectory() as td:
                 bridge = self._bridge(td)
@@ -102,8 +94,9 @@ class ReadPolicySymlinkTests(unittest.TestCase):
                 policy_file.write_bytes(contents if isinstance(contents, bytes) else contents.encode())
                 policy_file.chmod(file_mode)
                 (bridge / "contacts" / "blocked_chats.txt").write_text("+15551234567\n")
-                policy, _ = self._load(bridge, "baked")
+                policy, log_text = self._load(bridge, "baked")
                 self.assertEqual((policy.mode, policy.blocklist), (expected, ("+15551234567",)))
+                self.assertNotIn(SECRET.lower(), log_text)
 
 
 def _write_stub(directory: Path, name: str, body: str) -> None:
@@ -160,13 +153,14 @@ class StandardInstallerCodeRootTests(unittest.TestCase):
                 self.assertFalse((home / "Library" / "Application Support").exists())
 
     def test_doctor_standard_defaults_to_the_libexec_code_root(self) -> None:
-        for standard in (["--standard"], []):
-            with self.subTest(standard=standard), tempfile.TemporaryDirectory() as td:
-                args = ["--bridge", td, *standard, "--json", "--skip-launchd", "--skip-codesign", "--skip-chat-db"]
+        libexec = "{td}/Library/Application Support/ClaudeCoworkIMessage/libexec"
+        for extra in (["--standard"], [], ["--code-root", libexec]):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as td:
+                args = ["--bridge", td, *[arg.format(td=td) for arg in extra], "--json", "--skip-launchd", "--skip-codesign", "--skip-chat-db"]
                 report = json.loads(subprocess.run([sys.executable, str(SKILL_ROOT / "tools" / "doctor.py"), *args],
                                                    capture_output=True, text=True, env=dict(os.environ, HOME=td)).stdout)
                 self.assertEqual(report["architecture"], "standard")
-                self.assertTrue(report["checks"]["code_root"]["detail"].startswith(f"{td}/Library/Application Support/ClaudeCoworkIMessage/libexec "))
+                self.assertTrue(report["checks"]["code_root"]["detail"].startswith(libexec.format(td=td) + " "))
 
     def test_wrapper_runs_code_outside_the_bridge(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claude-imessage-install-") as td:
