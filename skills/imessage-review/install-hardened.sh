@@ -1,8 +1,6 @@
 #!/bin/bash
 # Install trusted code root-owned and keep request/response state user-owned.
-#
-# Run from a fresh clone, never from the bridge (Cowork can write the bridge):
-#   ./install-hardened.sh "<bridge folder>"
+# Run from a fresh clone, never the bridge: ./install-hardened.sh "<bridge folder>"
 
 set -euo pipefail
 PATH="/usr/bin:/bin:/usr/sbin:/sbin"

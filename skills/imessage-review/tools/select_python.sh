@@ -14,7 +14,7 @@ _imessage_python_path() {
 _imessage_python_is_supported() {
     local candidate="$1"
     [[ -x "$candidate" ]] &&
-        "$candidate" -c 'import os, sys; raise SystemExit(sys.version_info < (3, 9) or os.open not in os.supports_dir_fd)' 2>/dev/null
+        "$candidate" -I -c 'import os, sys; raise SystemExit(sys.version_info < (3, 9) or os.open not in os.supports_dir_fd)' 2>/dev/null
 }
 
 hardened_python_is_trusted() {

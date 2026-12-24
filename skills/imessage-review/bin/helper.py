@@ -22,7 +22,6 @@ hardening the wrapper provides.
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import glob
 import json
@@ -779,9 +778,34 @@ def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: 
 READ_POLICY_MAX_BYTES = 64
 
 
+def _open_policy_dir() -> int:
+    """Open POLICY_ROOT without following a symlink in any Cowork-writable component."""
+    try:
+        parts = _runtime_relative_parts(POLICY_ROOT)
+    except UnsafeRuntimePath:
+        # Outside the bridge (root-owned hardened config): only the leaf is untrusted.
+        parts = (POLICY_ROOT.name,)
+        fd = os.open(str(POLICY_ROOT.parent), _DIR_OPEN_FLAGS & ~os.O_NOFOLLOW)
+    else:
+        fd = _open_bridge_root()
+    try:
+        for component in parts:
+            next_fd = os.open(component, _DIR_OPEN_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _read_policy_mode() -> str:
     """Read read_policy.txt without following symlinks or trusting its content."""
-    fd = os.open(str(READ_POLICY_PATH), os.O_RDONLY | _FILE_NOFOLLOW_FLAGS)
+    dir_fd = _open_policy_dir()
+    try:
+        fd = os.open(READ_POLICY_PATH.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
     try:
         metadata = os.fstat(fd)
         if not stat.S_ISREG(metadata.st_mode):
@@ -792,8 +816,6 @@ def _read_policy_mode() -> str:
             raise UnsafeRuntimePath("read_policy.txt must not be group/world-writable")
         if metadata.st_uid == 0 and metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise UnsafeRuntimePath("root-owned read_policy.txt has group/world permissions")
-        if metadata.st_size > READ_POLICY_MAX_BYTES:
-            raise UnsafeRuntimePath("read_policy.txt is too large")
         data = os.read(fd, READ_POLICY_MAX_BYTES + 1)
     finally:
         os.close(fd)
@@ -818,12 +840,7 @@ def load_privacy_policy() -> PrivacyPolicy:
         except FileNotFoundError:
             mode = "allowlist" if WRAPPER_MODE == "product" else "blocklist"
         except (OSError, UnsafeRuntimePath, UnicodeDecodeError) as exc:
-            if isinstance(exc, UnsafeRuntimePath):
-                reason = str(exc)
-            elif isinstance(exc, OSError):
-                reason = errno.errorcode.get(exc.errno or 0, type(exc).__name__)
-            else:
-                reason = type(exc).__name__
+            reason = str(exc) if isinstance(exc, UnsafeRuntimePath) else type(exc).__name__
             log(f"read_policy.txt rejected ({reason}); failing closed in allowlist mode")
             mode = "allowlist"
 

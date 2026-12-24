@@ -6,13 +6,10 @@ reported by the `status` action.
 
 ## Unreleased
 
-- Security: `install.sh` installs the helper, send gate, and binaries in
-  `~/Library/Application Support/ClaudeCoworkIMessage/libexec`, not the bridge
-  (re-grant Full Disk Access to the new wrapper path).
-- Security: `install-hardened.sh` refuses to run from the bridge and verifies
-  `shared-core.json` hashes before any `sudo`.
-- Security: `read_policy.txt` is opened with `O_NOFOLLOW` and never logged;
-  unsafe or invalid values fail closed.
+- Security: `install.sh` installs code in `~/Library/Application Support/ClaudeCoworkIMessage/libexec`,
+  not the bridge (re-grant Full Disk Access to the new wrapper path).
+- Security: installers run from a clone verify `shared-core.json`; hardened refuses the bridge.
+- Security: `read_policy.txt` is opened without following symlinks and never logged.
 
 ## 1.4.8 - 2026-09-13
 

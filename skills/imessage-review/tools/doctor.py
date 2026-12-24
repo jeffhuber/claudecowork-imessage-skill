@@ -185,11 +185,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge", required=True, type=pathlib.Path)
     parser.add_argument("--code-root", type=pathlib.Path)
-    parser.add_argument(
-        "--standard",
-        action="store_true",
-        help="code root is the user-owned standard install, not the root-owned hardened one",
-    )
+    parser.add_argument("--standard", action="store_true", help="user-owned code root")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--skip-launchd", action="store_true")
     parser.add_argument("--skip-codesign", action="store_true")

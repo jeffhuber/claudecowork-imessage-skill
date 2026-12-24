@@ -1,10 +1,9 @@
 #!/bin/bash
 # uninstall.sh — remove the Claude Cowork iMessage LaunchAgent.
 #
-# Removes the per-user code root. Leaves files under bin/, control/, and
-# contacts/ in place so any captured data is preserved. Also leaves the FDA
-# grant — you must remove that manually in System Settings -> Privacy &
-# Security -> Full Disk Access.
+# Leaves files under bin/, control/, and contacts/ in place so any captured
+# data is preserved. Also leaves the FDA grant — you must remove that
+# manually in System Settings -> Privacy & Security -> Full Disk Access.
 
 set -euo pipefail
 

@@ -5,9 +5,8 @@
 #   1. Sanity-checks that we're on macOS with the Xcode Command Line Tools
 #      installed (for clang + codesign).
 #   2. Creates control/requests, control/responses, and contacts/ if missing.
-#   3. Copies the Python worker and send-gate module into a private per-user
-#      code root outside the bridge (the AI host can write the bridge).
-#   4. Compiles the FDA wrapper and native send-confirmation helper into it.
+#   3. Copies the Python worker and send-gate module out of the bridge.
+#   4. Compiles the FDA wrapper and native send-confirmation helper.
 #   5. Ad-hoc code-signs the wrapper so macOS can give FDA a stable identity
 #      to attach to. Re-signing on content-identical rebuilds keeps the grant.
 #   6. Fills in the launchd plist template and installs it under
@@ -105,6 +104,17 @@ if ! PYTHON3_PATH="$(find_supported_python 0)"; then
     red "Python 3.9 or newer with dir_fd support is required."
     red "If IMESSAGE_PYTHON is set, it must be an absolute path to a supported interpreter."
     exit 1
+fi
+
+# A clone carries shared-core.json; a bootstrapped bridge copy does not.
+SHARED_CORE_ROOT="$(cd "$INSTALL_ROOT/../.." && pwd -P)"
+if [[ -f "$SHARED_CORE_ROOT/shared-core.json" ]]; then
+    if ! "$PYTHON3_PATH" -I "$SHARED_CORE_ROOT/tools/check_shared_core.py" "$SHARED_CORE_ROOT" >/dev/null; then
+        red "Source files do not match shared-core.json; refusing to install."
+        exit 1
+    fi
+else
+    yellow "Sources not verified against shared-core.json. For verified code, run install-hardened.sh from a fresh clone."
 fi
 
 if [[ ! -f "$WRAPPER_SRC" ]]; then
@@ -216,22 +226,7 @@ for path in "$CODE_HELPER_PY" "$CODE_SEND_GATE_PY" "$WRAPPER_BIN" "$CONFIRM_BIN"
 done
 mkdir -p "$CODE_BIN"
 chmod 700 "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"
-
-install_code_file() {
-    local source="$1"
-    local destination="$2"
-    local temporary
-    temporary="$(mktemp "$CODE_BIN/.install.XXXXXX")"
-    if ! cp "$source" "$temporary" || ! chmod "$3" "$temporary" ||
-        ! mv -f "$temporary" "$destination"; then
-        rm -f "$temporary"
-        red "Failed to install $destination"
-        exit 1
-    fi
-}
-
-install_code_file "$HELPER_PY" "$CODE_HELPER_PY" 500
-install_code_file "$SEND_GATE_PY" "$CODE_SEND_GATE_PY" 500
+install -m 500 "$HELPER_PY" "$SEND_GATE_PY" "$CODE_BIN/"
 green "  installed helper.py and send_gate.py into $CODE_BIN"
 
 # ---- 4. build wrapper binary --------------------------------------------
@@ -245,16 +240,14 @@ clang -Wall -Wextra -Werror -O2 \
     -DHELPER_DISPLAY_NAME='"claude-cowork-imessage-helper"' \
     -DHOST_DISPLAY_NAME='"Claude Cowork"' \
     -DPYTHON_INTERPRETER="\"$PYTHON3_PATH\"" \
-    -o "$CODE_BIN/.wrapper.build" "$WRAPPER_SRC"
-chmod 700 "$CODE_BIN/.wrapper.build"
-mv -f "$CODE_BIN/.wrapper.build" "$WRAPPER_BIN"
+    -o "$WRAPPER_BIN" "$WRAPPER_SRC"
+chmod 700 "$WRAPPER_BIN"
 green "  built $WRAPPER_BIN"
 
 clang -Wall -Wextra -Werror -fobjc-arc \
     -framework AppKit -framework Foundation \
-    -o "$CODE_BIN/.confirm.build" "$CONFIRM_SRC"
-chmod 700 "$CODE_BIN/.confirm.build"
-mv -f "$CODE_BIN/.confirm.build" "$CONFIRM_BIN"
+    -o "$CONFIRM_BIN" "$CONFIRM_SRC"
+chmod 700 "$CONFIRM_BIN"
 green "  built $CONFIRM_BIN"
 
 # ---- 5. ad-hoc code-sign -------------------------------------------------
