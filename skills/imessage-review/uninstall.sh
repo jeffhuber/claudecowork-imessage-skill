@@ -31,7 +31,8 @@ if [[ -d "$CODE_ROOT/bin" && ! -L "$(dirname "$CODE_ROOT")" && ! -L "$CODE_ROOT"
             rm -f "$CODE_ROOT/bin/$name"
         fi
     done
-    rmdir "$CODE_ROOT/bin" "$CODE_ROOT" 2>/dev/null || true
+    [[ -L "$CODE_ROOT/bin/__pycache__" ]] || rm -f "$CODE_ROOT/bin/__pycache__"/send_gate.*.pyc
+    rmdir "$CODE_ROOT/bin/__pycache__" "$CODE_ROOT/bin" "$CODE_ROOT" 2>/dev/null || true
     echo "  removed installed code from $CODE_ROOT"
 fi
 
