@@ -194,6 +194,7 @@ if [[ ! -f "$CONTACTS_DIR/read_policy.txt" ]]; then
 fi
 
 # ---- 3. private code root outside the bridge -----------------------------
+shopt -s nocasematch
 case "$CODE_ROOT/" in
     "$INSTALL_ROOT"/*)
         red "Code root must be outside the bridge: $CODE_ROOT"
@@ -206,6 +207,7 @@ case "$INSTALL_ROOT/" in
         exit 1
         ;;
 esac
+shopt -u nocasematch
 for path in "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"; do
     require_safe_runtime_entry "$path" directory
 done
