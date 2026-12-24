@@ -6,6 +6,19 @@ reported by the `status` action.
 
 ## Unreleased
 
+- Security: `install.sh` now copies `helper.py` and `send_gate.py` and builds
+  the wrapper and confirmation binaries in
+  `~/Library/Application Support/ClaudeCoworkIMessage/libexec` instead of the
+  Cowork-writable bridge `bin/`, and removes old in-bridge binaries. Re-grant
+  Full Disk Access to the new wrapper path after upgrading.
+- Security: `install-hardened.sh` takes the bridge as an argument, refuses to
+  run from inside the bridge, and verifies sources against `shared-core.json`
+  before any `sudo install`.
+- Security: `read_policy.txt` is opened with `O_NOFOLLOW` in every mode, must
+  be a small regular file owned by the user or root and not group/world
+  writable, and its content is never logged; unsafe or invalid values fail
+  closed to allowlist.
+
 ## 1.4.8 - 2026-09-13
 
 - Sync shared-core from grokbot-imessage-skill v1.4.8 (post-iMessage #54): fixed

@@ -5,8 +5,9 @@
 #   1. Sanity-checks that we're on macOS with the Xcode Command Line Tools
 #      installed (for clang + codesign).
 #   2. Creates control/requests, control/responses, and contacts/ if missing.
-#   3. Locks down the Python worker and send-gate module.
-#   4. Compiles the FDA wrapper and native send-confirmation helper.
+#   3. Copies the Python worker and send-gate module into a private per-user
+#      code root outside the bridge (the AI host can write the bridge).
+#   4. Compiles the FDA wrapper and native send-confirmation helper into it.
 #   5. Ad-hoc code-signs the wrapper so macOS can give FDA a stable identity
 #      to attach to. Re-signing on content-identical rebuilds keeps the grant.
 #   6. Fills in the launchd plist template and installs it under
@@ -33,9 +34,16 @@ CONTACTS_DIR="$INSTALL_ROOT/contacts"
 HELPER_PY="$BIN_DIR/helper.py"
 SEND_GATE_PY="$BIN_DIR/send_gate.py"
 WRAPPER_SRC="$BIN_DIR/imessage_helper.c"
-WRAPPER_BIN="$BIN_DIR/claude-cowork-imessage-helper"
 CONFIRM_SRC="$BIN_DIR/confirm_imessage_send.m"
-CONFIRM_BIN="$BIN_DIR/claude-cowork-imessage-confirm"
+# Code the FDA wrapper executes must live outside the bridge: Cowork can
+# write the bridge, so anything it runs from there is attacker-replaceable.
+PRODUCT_DATA_ROOT="$HOME/Library/Application Support/ClaudeCoworkIMessage"
+CODE_ROOT="$PRODUCT_DATA_ROOT/libexec"
+CODE_BIN="$CODE_ROOT/bin"
+CODE_HELPER_PY="$CODE_BIN/helper.py"
+CODE_SEND_GATE_PY="$CODE_BIN/send_gate.py"
+WRAPPER_BIN="$CODE_BIN/claude-cowork-imessage-helper"
+CONFIRM_BIN="$CODE_BIN/claude-cowork-imessage-confirm"
 PLIST_TEMPLATE="$INSTALL_ROOT/com.jeffhuber.claudecowork-imessage.plist.template"
 PLIST_DEST="$HOME/Library/LaunchAgents/com.jeffhuber.claudecowork-imessage.plist"
 LAUNCHCTL_LABEL="com.jeffhuber.claudecowork-imessage"
@@ -129,8 +137,8 @@ if [[ ! -f "$INSTALL_ROOT/contacts/allowed_chats.txt.template" ]]; then
 fi
 
 bold "Claude Cowork iMessage helper installer"
-echo "  install root : $INSTALL_ROOT"
-echo "  helper.py    : $HELPER_PY"
+echo "  bridge root  : $INSTALL_ROOT"
+echo "  code root    : $CODE_ROOT"
 echo "  wrapper bin  : $WRAPPER_BIN"
 echo "  launchd plist: $PLIST_DEST"
 echo
@@ -185,29 +193,66 @@ if [[ ! -f "$CONTACTS_DIR/read_policy.txt" ]]; then
     green "  created $CONTACTS_DIR/read_policy.txt (blocklist)"
 fi
 
-# ---- 3. lock down Python code --------------------------------------------
-chmod 500 "$HELPER_PY" "$SEND_GATE_PY"
-green "  chmod 500 $HELPER_PY and $SEND_GATE_PY"
+# ---- 3. private code root outside the bridge -----------------------------
+case "$CODE_ROOT/" in
+    "$INSTALL_ROOT"/*)
+        red "Code root must be outside the bridge: $CODE_ROOT"
+        exit 1
+        ;;
+esac
+case "$INSTALL_ROOT/" in
+    "$PRODUCT_DATA_ROOT"/*)
+        red "Bridge must not be inside the code root: $INSTALL_ROOT"
+        exit 1
+        ;;
+esac
+for path in "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"; do
+    require_safe_runtime_entry "$path" directory
+done
+for path in "$CODE_HELPER_PY" "$CODE_SEND_GATE_PY" "$WRAPPER_BIN" "$CONFIRM_BIN"; do
+    require_safe_runtime_entry "$path" file
+done
+mkdir -p "$CODE_BIN"
+chmod 700 "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"
+
+install_code_file() {
+    local source="$1"
+    local destination="$2"
+    local temporary
+    temporary="$(mktemp "$CODE_BIN/.install.XXXXXX")"
+    if ! cp "$source" "$temporary" || ! chmod "$3" "$temporary" ||
+        ! mv -f "$temporary" "$destination"; then
+        rm -f "$temporary"
+        red "Failed to install $destination"
+        exit 1
+    fi
+}
+
+install_code_file "$HELPER_PY" "$CODE_HELPER_PY" 500
+install_code_file "$SEND_GATE_PY" "$CODE_SEND_GATE_PY" 500
+green "  installed helper.py and send_gate.py into $CODE_BIN"
 
 # ---- 4. build wrapper binary --------------------------------------------
 bold "Building wrapper binary..."
 
 clang -Wall -Wextra -Werror -O2 \
-    -DHELPER_SCRIPT="\"$HELPER_PY\"" \
-    -DSEND_GATE_SCRIPT="\"$SEND_GATE_PY\"" \
+    -DHELPER_SCRIPT="\"$CODE_HELPER_PY\"" \
+    -DSEND_GATE_SCRIPT="\"$CODE_SEND_GATE_PY\"" \
     -DCONFIRM_HELPER="\"$CONFIRM_BIN\"" \
     -DBRIDGE_ROOT="\"$INSTALL_ROOT\"" \
     -DHELPER_DISPLAY_NAME='"claude-cowork-imessage-helper"' \
     -DHOST_DISPLAY_NAME='"Claude Cowork"' \
     -DPYTHON_INTERPRETER="\"$PYTHON3_PATH\"" \
-    -o "$WRAPPER_BIN" "$WRAPPER_SRC"
-chmod 700 "$WRAPPER_BIN"
+    -o "$CODE_BIN/.wrapper.build" "$WRAPPER_SRC"
+chmod 700 "$CODE_BIN/.wrapper.build"
+mv -f "$CODE_BIN/.wrapper.build" "$WRAPPER_BIN"
 green "  built $WRAPPER_BIN"
 
 clang -Wall -Wextra -Werror -fobjc-arc \
     -framework AppKit -framework Foundation \
-    -o "$CONFIRM_BIN" "$CONFIRM_SRC"
-chmod 700 "$CONFIRM_BIN"
+    -o "$CODE_BIN/.confirm.build" "$CONFIRM_SRC"
+chmod 700 "$CODE_BIN/.confirm.build"
+mv -f "$CODE_BIN/.confirm.build" "$CONFIRM_BIN"
 green "  built $CONFIRM_BIN"
 
 # ---- 5. ad-hoc code-sign -------------------------------------------------
@@ -226,7 +271,7 @@ echo "  cdhash: ${CDHASH:-unknown}"
 mkdir -p "$(dirname "$PLIST_DEST")"
 
 # Use Python to generate the plist with proper XML escaping instead of sed.
-"$PYTHON3_PATH" - "$INSTALL_ROOT" "$INSTALL_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
+"$PYTHON3_PATH" - "$CODE_ROOT" "$INSTALL_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
 import sys, xml.etree.ElementTree as ET
 
 code_root, bridge_root, dest, template = sys.argv[1:]
@@ -275,6 +320,15 @@ launchctl bootstrap "gui/$UID" "$PLIST_DEST"
 launchctl enable "gui/$UID/$LAUNCHCTL_LABEL"
 green "  launchd agent bootstrapped ($LAUNCHCTL_LABEL)"
 
+# Older installs built the wrapper inside the bridge; remove those binaries.
+for stale in "$BIN_DIR/claude-cowork-imessage-helper" \
+    "$BIN_DIR/claude-cowork-imessage-confirm"; do
+    if [[ -f "$stale" && ! -L "$stale" ]]; then
+        rm -f "$stale"
+        yellow "  removed old in-bridge binary $stale (revoke its old FDA entry)"
+    fi
+done
+
 # ---- 7. finish ------------------------------------------------------------
 echo
 bold "Install complete."
@@ -299,5 +353,5 @@ echo "    System Settings -> Privacy & Security -> Automation"
 echo "  (This is a separate permission from Full Disk Access.)"
 echo
 echo "Logs: $CONTROL_DIR/log.txt"
-echo "Doctor: \"$PYTHON3_PATH\" $INSTALL_ROOT/tools/doctor.py --bridge $INSTALL_ROOT"
+echo "Doctor: \"$PYTHON3_PATH\" \"$INSTALL_ROOT/tools/doctor.py\" --bridge \"$INSTALL_ROOT\" --code-root \"$CODE_ROOT\" --standard"
 echo "Uninstall: ./uninstall.sh"

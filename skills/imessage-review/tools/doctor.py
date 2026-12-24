@@ -44,7 +44,7 @@ def run(command: list[str]) -> subprocess.CompletedProcess[str]:
 def inspect_install(args: argparse.Namespace) -> dict[str, Any]:
     bridge = absolute_path_preserving_dotdot(args.bridge)
     code_root = absolute_path_preserving_dotdot(args.code_root or bridge)
-    hardened = code_root != bridge
+    hardened = code_root != bridge and not args.standard
     expected_code_uid = 0 if hardened else os.getuid()
     checks: dict[str, dict[str, str]] = {}
 
@@ -185,6 +185,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge", required=True, type=pathlib.Path)
     parser.add_argument("--code-root", type=pathlib.Path)
+    parser.add_argument(
+        "--standard",
+        action="store_true",
+        help="code root is the user-owned standard install, not the root-owned hardened one",
+    )
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--skip-launchd", action="store_true")
     parser.add_argument("--skip-codesign", action="store_true")

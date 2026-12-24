@@ -1,5 +1,8 @@
 #!/bin/bash
 # Install trusted code root-owned and keep request/response state user-owned.
+#
+# Run from a fresh clone, never from the bridge (Cowork can write the bridge):
+#   ./install-hardened.sh "<bridge folder>"
 
 set -euo pipefail
 PATH="/usr/bin:/bin:/usr/sbin:/sbin"
@@ -9,19 +12,40 @@ if [[ "$EUID" -eq 0 ]]; then
     echo "Error: run this script as your normal user; it invokes sudo narrowly." >&2
     exit 1
 fi
-if [[ "$(uname)" != "Darwin" ]]; then
-    echo "Error: the hardened installer only runs on macOS." >&2
-    exit 1
-fi
 
 SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "$SOURCE_ROOT/../.." && pwd -P)"
+SHARED_CORE_MANIFEST="$REPO_ROOT/shared-core.json"
+SHARED_CORE_CHECKER="$REPO_ROOT/tools/check_shared_core.py"
 PRODUCT_ROOT="/Library/Application Support/ClaudeCoworkIMessage"
 USER_ROOT="$PRODUCT_ROOT/users/$UID"
 CODE_ROOT="$USER_ROOT/libexec"
 CONFIG_ROOT="$USER_ROOT/config"
-# Cowork must be able to see the bridge. By default this is the selected
-# folder into which bootstrap.sh copied this installer.
-BRIDGE_ROOT="${CLAUDE_COWORK_IMESSAGE_BRIDGE:-$SOURCE_ROOT}"
+# Cowork must be able to see the bridge, so the bridge is untrusted input:
+# code installed as root must never be read from it.
+BRIDGE_ROOT="${1:-${CLAUDE_COWORK_IMESSAGE_BRIDGE:-}}"
+if [[ -z "$BRIDGE_ROOT" ]]; then
+    echo "Usage: $0 <bridge folder>  (run from a fresh clone of this repository)" >&2
+    exit 2
+fi
+if [[ -L "$BRIDGE_ROOT" || ! -d "$BRIDGE_ROOT" ]]; then
+    echo "Error: bridge must be an existing directory, not a symlink: $BRIDGE_ROOT" >&2
+    exit 1
+fi
+BRIDGE_ROOT="$(cd "$BRIDGE_ROOT" && pwd -P)"
+case "$SOURCE_ROOT/" in
+    "$BRIDGE_ROOT"/*)
+        echo "Error: refusing to install trusted code from inside the bridge folder." >&2
+        echo "Cowork can modify files there. Run this installer from a fresh clone:" >&2
+        echo "  git clone https://github.com/jeffhuber/claudecowork-imessage-skill" >&2
+        echo "  claudecowork-imessage-skill/skills/imessage-review/install-hardened.sh \"$BRIDGE_ROOT\"" >&2
+        exit 1
+        ;;
+esac
+if [[ "$(uname)" != "Darwin" ]]; then
+    echo "Error: the hardened installer only runs on macOS." >&2
+    exit 1
+fi
 PLIST_TEMPLATE="$SOURCE_ROOT/com.jeffhuber.claudecowork-imessage.plist.template"
 PLIST_DEST="$HOME/Library/LaunchAgents/com.jeffhuber.claudecowork-imessage.plist"
 LABEL="com.jeffhuber.claudecowork-imessage"
@@ -83,6 +107,8 @@ if ! hardened_python_is_trusted "$PYTHON3_PATH"; then
 fi
 
 for path in \
+    "$SHARED_CORE_MANIFEST" \
+    "$SHARED_CORE_CHECKER" \
     "$SOURCE_ROOT/bin/helper.py" \
     "$SOURCE_ROOT/bin/send_gate.py" \
     "$SOURCE_ROOT/bin/imessage_helper.c" \
@@ -100,6 +126,14 @@ for path in \
     fi
 done
 
+# Refuse to continue unless the helper, send gate, wrapper, and dialog sources
+# match the reviewed shared-core SHA-256 manifest.
+if ! "$PYTHON3_PATH" -I "$SHARED_CORE_CHECKER" "$REPO_ROOT" >/dev/null; then
+    echo "Error: source files do not match $SHARED_CORE_MANIFEST; refusing to install." >&2
+    echo "Re-clone the repository and run the installer from the fresh clone." >&2
+    exit 1
+fi
+
 for path in "$BRIDGE_ROOT/control" "$BRIDGE_ROOT/control/requests" \
     "$BRIDGE_ROOT/control/responses" "$BRIDGE_ROOT/contacts"; do
     require_safe_runtime_entry "$path" directory
@@ -111,7 +145,6 @@ for path in "$BRIDGE_ROOT/control/log.txt" \
 done
 mkdir -p "$BRIDGE_ROOT/control/requests" "$BRIDGE_ROOT/control/responses" \
     "$BRIDGE_ROOT/contacts"
-BRIDGE_ROOT="$(cd "$BRIDGE_ROOT" && pwd -P)"
 touch "$BRIDGE_ROOT/control/log.txt"
 chmod 700 "$BRIDGE_ROOT" "$BRIDGE_ROOT/control" \
     "$BRIDGE_ROOT/control/requests" "$BRIDGE_ROOT/control/responses" \

@@ -22,6 +22,7 @@ hardening the wrapper provides.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import glob
 import json
@@ -775,6 +776,30 @@ def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: 
     return tuple(out)
 
 
+READ_POLICY_MAX_BYTES = 64
+
+
+def _read_policy_mode() -> str:
+    """Read read_policy.txt without following symlinks or trusting its content."""
+    fd = os.open(str(READ_POLICY_PATH), os.O_RDONLY | _FILE_NOFOLLOW_FLAGS)
+    try:
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise UnsafeRuntimePath("read_policy.txt is not a regular file")
+        if metadata.st_uid not in (0, os.getuid()):
+            raise UnsafeRuntimePath("read_policy.txt is not owned by the current user or root")
+        if metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise UnsafeRuntimePath("read_policy.txt must not be group/world-writable")
+        if metadata.st_size > READ_POLICY_MAX_BYTES:
+            raise UnsafeRuntimePath("read_policy.txt is too large")
+        data = os.read(fd, READ_POLICY_MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > READ_POLICY_MAX_BYTES:
+        raise UnsafeRuntimePath("read_policy.txt is too large")
+    return data.decode("utf-8").strip().lower()
+
+
 def load_privacy_policy() -> PrivacyPolicy:
     # Manager role: no policy files loaded
     if bridge_role() == "manager":
@@ -784,46 +809,24 @@ def load_privacy_policy() -> PrivacyPolicy:
     if mode_override in ("allowlist", "blocklist"):
         mode = mode_override
     else:
-        # Item 1: apply the same ownership/mode check to read_policy.txt
-        can_read_policy = True
-        if WRAPPER_MODE == "product":
-            try:
-                metadata = READ_POLICY_PATH.lstat()
-                if not stat.S_ISREG(metadata.st_mode):
-                    log(f"read_policy.txt rejected: must be a regular file")
-                    can_read_policy = False
-                # Root-owned satisfies (same as _load_list)
-                elif metadata.st_uid == 0:
-                    if metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-                        log(f"read_policy.txt rejected: has group/world permissions")
-                        can_read_policy = False
-                elif metadata.st_uid != os.getuid():
-                    log(f"read_policy.txt rejected: must be owned by current user (uid {os.getuid()})")
-                    can_read_policy = False
-                elif metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-                    log(f"read_policy.txt rejected: must not be group/world-writable")
-                    can_read_policy = False
-            except FileNotFoundError:
-                can_read_policy = False
-
-        if can_read_policy:
-            try:
-                mode = READ_POLICY_PATH.read_text(encoding="utf-8").strip().lower()
-            except FileNotFoundError:
-                # Product mode: missing read_policy.txt defaults to allowlist (fail closed)
-                if WRAPPER_MODE == "product":
-                    mode = "allowlist"
-                else:
-                    mode = "blocklist"
-        else:
-            # Product mode: permission check failed, treat as missing → allowlist (fail closed)
-            if WRAPPER_MODE == "product":
-                mode = "allowlist"
+        # Missing file: product mode fails closed, baked mode keeps blocklist.
+        # Present but unsafe or unrecognized: fail closed in every mode.
+        try:
+            mode = _read_policy_mode()
+        except FileNotFoundError:
+            mode = "allowlist" if WRAPPER_MODE == "product" else "blocklist"
+        except (OSError, UnsafeRuntimePath, UnicodeDecodeError) as exc:
+            if isinstance(exc, UnsafeRuntimePath):
+                reason = str(exc)
+            elif isinstance(exc, OSError):
+                reason = errno.errorcode.get(exc.errno or 0, type(exc).__name__)
             else:
-                mode = "blocklist"
+                reason = type(exc).__name__
+            log(f"read_policy.txt rejected ({reason}); failing closed in allowlist mode")
+            mode = "allowlist"
 
         if mode not in ("allowlist", "blocklist"):
-            log(f"invalid read policy {mode!r}; failing closed in allowlist mode")
+            log("invalid read policy value; failing closed in allowlist mode")
             mode = "allowlist"
 
     require_root = os.environ.get("COWORK_IMESSAGE_REQUIRE_ROOT_POLICY") == "1"

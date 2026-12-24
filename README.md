@@ -152,16 +152,26 @@ Choose deliberately based on the local threat model:
 ```
 
 This requires no administrator access and defaults to a user-editable
-blocklist. Code in the bridge is writable by processes running as your user,
-so this mode does not resist a compromised same-user process.
+blocklist. The wrapper, helper, and send gate are copied out of the bridge into
+`~/Library/Application Support/ClaudeCoworkIMessage/libexec` (mode `700`), so
+Cowork cannot replace the code that runs with Full Disk Access. That folder is
+still writable by your user, so this mode does not resist a compromised
+same-user process.
 
 **Hardened install:**
 
+Run it from a fresh clone, never from the bridge (Cowork can modify the
+bridge, so the installer refuses to read root-installed code from it):
+
 ```bash
-./install-hardened.sh
+git clone https://github.com/jeffhuber/claudecowork-imessage-skill.git
+claudecowork-imessage-skill/skills/imessage-review/install-hardened.sh \
+  "$HOME/Documents/claude-imessage-bridge"
 ```
 
-This invokes `sudo` narrowly to install trusted code under
+The installer verifies the helper, send gate, wrapper, and dialog sources
+against the SHA-256 manifest in `shared-core.json` before any `sudo` step and
+aborts on mismatch. This invokes `sudo` narrowly to install trusted code under
 `/Library/Application Support/ClaudeCoworkIMessage/users/<uid>/libexec`.
 The selected bridge remains user-owned so Cowork can use it. Reads are
 default-deny through a root-owned allowlist:
