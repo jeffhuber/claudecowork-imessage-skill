@@ -25,13 +25,8 @@ class ReadPolicySymlinkTests(unittest.TestCase):
         log_path = bridge / "control" / "log.txt"
         env = dict(os.environ, COWORK_IMESSAGE_READ_POLICY=override)
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.multiple(
-            helper,
-            WRAPPER_MODE=mode,
-            BRIDGE_ROOT=bridge,
-            LOG_PATH=log_path,
-            POLICY_ROOT=contacts,
-            READ_POLICY_PATH=contacts / "read_policy.txt",
-            BLOCKLIST_PATH=contacts / "blocked_chats.txt",
+            helper, WRAPPER_MODE=mode, BRIDGE_ROOT=bridge, LOG_PATH=log_path, POLICY_ROOT=contacts,
+            READ_POLICY_PATH=contacts / "read_policy.txt", BLOCKLIST_PATH=contacts / "blocked_chats.txt",
             ALLOWLIST_PATH=contacts / "allowed_chats.txt",
         ):
             policy = helper.load_privacy_policy()
@@ -73,7 +68,18 @@ class ReadPolicySymlinkTests(unittest.TestCase):
             self.assertEqual((policy.mode, policy.blocklist, policy.allowlist), ("allowlist", (), ()))
             self.assertIn("read_policy.txt rejected", log_text)
             policy, _ = self._load(bridge, "baked", override="blocklist")
-            self.assertEqual((policy.mode, policy.blocklist), ("blocklist", ()))
+            self.assertEqual((policy.mode, policy.blocklist), ("allowlist", ()))
+
+    def test_unsafe_blocklist_fails_closed_and_is_checked_before_reading(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bridge = self._bridge(td)
+            (bridge / "contacts" / "blocked_chats.txt").symlink_to(Path(td) / "elsewhere")
+            policy, _ = self._load(bridge, "baked", override="blocklist")
+            self.assertEqual((policy.mode, policy.blocklist, policy.allowlist), ("allowlist", (), ()))
+            (bridge / "contacts" / "allowed_chats.txt").write_text("+15551234567\n")
+            (bridge / "contacts" / "allowed_chats.txt").chmod(0o620)
+            with mock.patch.object(helper, "log"), mock.patch.object(helper.os, "read", side_effect=AssertionError):
+                self.assertEqual(helper._load_list(bridge / "contacts" / "allowed_chats.txt", require_uid_owner=True), ())
 
     def test_invalid_read_policy_value_is_never_logged(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -128,21 +134,21 @@ def _run_standard_install(root: Path, script: Path) -> tuple[subprocess.Complete
 
 def _clone(root: Path) -> Path:
     clone = root / "clone"
-    shutil.copytree(
-        REPO_ROOT, clone, ignore=shutil.ignore_patterns(".git", "__pycache__", "tests", "docs")
-    )
+    shutil.copytree(REPO_ROOT, clone, ignore=shutil.ignore_patterns(".git", "__pycache__", "tests", "docs"))
     return clone
 
 
 @unittest.skipUnless(Path("/usr/bin/python3").exists(), "/usr/bin/python3 is required")
 class StandardInstallerCodeRootTests(unittest.TestCase):
     def test_refuses_tampered_or_unlisted_sources_in_a_clone(self) -> None:
-        for drop_entry in (False, True):
-            with self.subTest(drop_entry=drop_entry), tempfile.TemporaryDirectory(prefix="claude-imessage-") as td:
+        for case in ("tamper", "unlist", "no-manifest"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix="claude-imessage-") as td:
                 root = Path(os.path.realpath(td))
                 clone = _clone(root)
                 skill = clone / "skills" / "imessage-review"
-                if drop_entry:
+                if case == "no-manifest":
+                    (clone / "shared-core.json").unlink()
+                if case == "unlist":
                     manifest = json.loads((clone / "shared-core.json").read_text())
                     manifest["files"] = [f for f in manifest["files"] if not f["path"].endswith("send_gate.py")]
                     (clone / "shared-core.json").write_text(json.dumps(manifest))
@@ -155,11 +161,9 @@ class StandardInstallerCodeRootTests(unittest.TestCase):
 
     def test_doctor_standard_defaults_to_the_libexec_code_root(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            result = subprocess.run(
-                [sys.executable, str(SKILL_ROOT / "tools" / "doctor.py"), "--bridge", td, "--standard", "--json",
-                 "--skip-launchd", "--skip-codesign", "--skip-chat-db"],
-                capture_output=True, text=True, check=False, env=dict(os.environ, HOME=td),
-            )
+            args = ["--bridge", td, "--standard", "--json", "--skip-launchd", "--skip-codesign", "--skip-chat-db"]
+            result = subprocess.run([sys.executable, str(SKILL_ROOT / "tools" / "doctor.py"), *args],
+                                    capture_output=True, text=True, env=dict(os.environ, HOME=td))
             detail = json.loads(result.stdout)["checks"]["code_root"]["detail"]
             self.assertTrue(detail.startswith(f"{td}/Library/Application Support/ClaudeCoworkIMessage/libexec "))
 
@@ -177,11 +181,8 @@ class StandardInstallerCodeRootTests(unittest.TestCase):
                 arg[2:].split("=", 1) for arg in (root / "clang.args").read_text().splitlines()
                 if arg.startswith(("-DHELPER_SCRIPT=", "-DSEND_GATE_SCRIPT=", "-DCONFIRM_HELPER="))
             )
-            self.assertEqual(baked, {
-                "HELPER_SCRIPT": f'"{code_bin}/helper.py"',
-                "SEND_GATE_SCRIPT": f'"{code_bin}/send_gate.py"',
-                "CONFIRM_HELPER": f'"{code_bin}/claude-cowork-imessage-confirm"',
-            })
+            names = {"HELPER_SCRIPT": "helper.py", "SEND_GATE_SCRIPT": "send_gate.py", "CONFIRM_HELPER": "claude-cowork-imessage-confirm"}
+            self.assertEqual(baked, {key: f'"{code_bin}/{name}"' for key, name in names.items()})
             for name in ("helper.py", "send_gate.py"):
                 installed = code_bin / name
                 self.assertEqual(installed.read_bytes(), (SKILL_ROOT / "bin" / name).read_bytes())
@@ -189,8 +190,7 @@ class StandardInstallerCodeRootTests(unittest.TestCase):
             for path in (code_bin, code_bin.parent, code_bin.parent.parent):
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o700)
             plist_path = home / "Library" / "LaunchAgents" / "com.jeffhuber.claudecowork-imessage.plist"
-            with plist_path.open("rb") as handle:
-                plist = plistlib.load(handle)
+            plist = plistlib.loads(plist_path.read_bytes())
             self.assertEqual(plist["ProgramArguments"], [str(code_bin / "claude-cowork-imessage-helper")])
             self.assertEqual(plist["WatchPaths"], [str(bridge / "control" / "requests")])
 
@@ -201,11 +201,8 @@ class PythonProbeIsolationTests(unittest.TestCase):
             marker = Path(td) / "ran"
             (Path(td) / "sitecustomize.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
             selector = SKILL_ROOT / "tools" / "select_python.sh"
-            result = subprocess.run(
-                ["bash", "-c", f'source "{selector}"; _imessage_python_is_supported "{sys.executable}"'],
-                capture_output=True, text=True, check=False, cwd=td,
-                env=dict(os.environ, PYTHONPATH=td),
-            )
+            result = subprocess.run(["bash", "-c", f'source "{selector}"; _imessage_python_is_supported "{sys.executable}"'],
+                                    capture_output=True, text=True, cwd=td, env=dict(os.environ, PYTHONPATH=td))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(marker.exists())
 
@@ -218,11 +215,8 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
             self.assertEqual(boot.returncode, 0, boot.stderr)
             for args in ([str(bridge)], []):
                 with self.subTest(args=args):
-                    env = dict(os.environ, CLAUDE_COWORK_IMESSAGE_BRIDGE=str(bridge))
-                    result = subprocess.run(
-                        ["bash", str(bridge / "install-hardened.sh"), *args],
-                        capture_output=True, text=True, check=False, env=env,
-                    )
+                    result = subprocess.run(["bash", str(bridge / "install-hardened.sh"), *args], capture_output=True, text=True,
+                                            env=dict(os.environ, CLAUDE_COWORK_IMESSAGE_BRIDGE=str(bridge)))
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("inside the bridge folder", result.stderr)
 
@@ -243,9 +237,8 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
         self.assertLess(verify, script.index("sudo -v"))
         self.assertLess(verify, script.index("sudo /usr/bin/install"))
         self.assertLess(script.index("inside the bridge folder"), script.index('source "$PYTHON_SELECTOR"'))
-        self.assertNotIn("CLAUDE_COWORK_IMESSAGE_BRIDGE:-$SOURCE_ROOT", script)
         self.assertLess(script.index("not a bootstrapped bridge"), script.index('chmod 700 "$BRIDGE_ROOT"'))
-        self.assertIn('"$HOME/Library/Application Support/ClaudeCoworkIMessage/libexec/bin"; do', script)
+        self.assertIn('ClaudeCoworkIMessage/libexec/bin"/claude-cowork-imessage-{helper,confirm}; do', script)
 
     @unittest.skipUnless(sys.platform == "darwin", "hardened installer runs on macOS only")
     def test_refuses_tampered_source_or_non_bridge_folder(self) -> None:

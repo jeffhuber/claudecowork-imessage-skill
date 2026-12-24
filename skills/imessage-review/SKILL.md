@@ -80,9 +80,8 @@ Claude to read iMessages:
       ```
 
    b. In Terminal, choose the hardened install unless the user explicitly wants
-      a no-sudo, same-user trust model. The hardened installer must run from a
-      fresh clone, never from the bridge folder (it refuses, because Claude can
-      write there):
+      a no-sudo, same-user trust model. Run the hardened installer from a fresh
+      clone, never from the bridge folder (Claude can write there):
 
       ```bash
       git clone https://github.com/jeffhuber/claudecowork-imessage-skill.git "$HOME/claudecowork-imessage-source"

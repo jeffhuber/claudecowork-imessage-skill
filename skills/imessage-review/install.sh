@@ -34,8 +34,7 @@ HELPER_PY="$BIN_DIR/helper.py"
 SEND_GATE_PY="$BIN_DIR/send_gate.py"
 WRAPPER_SRC="$BIN_DIR/imessage_helper.c"
 CONFIRM_SRC="$BIN_DIR/confirm_imessage_send.m"
-# Code the FDA wrapper executes must live outside the bridge: Cowork can
-# write the bridge, so anything it runs from there is attacker-replaceable.
+# FDA-executed code lives outside the bridge, which Cowork can write.
 PRODUCT_DATA_ROOT="$HOME/Library/Application Support/ClaudeCoworkIMessage"
 CODE_ROOT="$PRODUCT_DATA_ROOT/libexec"
 CODE_BIN="$CODE_ROOT/bin"
@@ -106,10 +105,10 @@ if ! PYTHON3_PATH="$(find_supported_python 0)"; then
     exit 1
 fi
 
-# A clone carries shared-core.json; a bootstrapped bridge copy does not.
+# A clone must carry a matching shared-core.json; a bootstrapped bridge copy cannot be verified.
 SHARED_CORE_ROOT="$(cd "$INSTALL_ROOT/../.." && pwd -P)"
-if [[ "$SHARED_CORE_ROOT/skills/imessage-review" == "$INSTALL_ROOT" && -f "$SHARED_CORE_ROOT/shared-core.json" ]]; then
-    if ! imessage_manifest_covers_core "$PYTHON3_PATH" "$SHARED_CORE_ROOT/shared-core.json" ||
+if [[ "$SHARED_CORE_ROOT/skills/imessage-review" == "$INSTALL_ROOT" ]]; then
+    if [[ ! -f "$SHARED_CORE_ROOT/shared-core.json" ]] || ! imessage_manifest_covers_core "$PYTHON3_PATH" "$SHARED_CORE_ROOT/shared-core.json" ||
         ! "$PYTHON3_PATH" -I "$SHARED_CORE_ROOT/tools/check_shared_core.py" "$SHARED_CORE_ROOT" >/dev/null; then
         red "Source files do not match shared-core.json; refusing to install."
         exit 1
@@ -206,25 +205,13 @@ fi
 
 # ---- 3. private code root outside the bridge -----------------------------
 shopt -s nocasematch
-case "$CODE_ROOT/" in
-    "$INSTALL_ROOT"/*)
-        red "Code root must be outside the bridge: $CODE_ROOT"
-        exit 1
-        ;;
-esac
-case "$INSTALL_ROOT/" in
-    "$PRODUCT_DATA_ROOT"/*)
-        red "Bridge must not be inside the code root: $INSTALL_ROOT"
-        exit 1
-        ;;
-esac
+if [[ "$CODE_ROOT/" == "$INSTALL_ROOT"/* || "$INSTALL_ROOT/" == "$PRODUCT_DATA_ROOT"/* ]]; then
+    red "Code root and bridge must not contain each other: $CODE_ROOT, $INSTALL_ROOT"
+    exit 1
+fi
 shopt -u nocasematch
-for path in "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"; do
-    require_safe_runtime_entry "$path" directory
-done
-for path in "$CODE_HELPER_PY" "$CODE_SEND_GATE_PY" "$WRAPPER_BIN" "$CONFIRM_BIN"; do
-    require_safe_runtime_entry "$path" file
-done
+for path in "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"; do require_safe_runtime_entry "$path" directory; done
+for path in "$CODE_HELPER_PY" "$CODE_SEND_GATE_PY" "$WRAPPER_BIN" "$CONFIRM_BIN"; do require_safe_runtime_entry "$path" file; done
 mkdir -p "$CODE_BIN"
 chmod 700 "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"
 install -m 500 "$HELPER_PY" "$SEND_GATE_PY" "$CODE_BIN/"
@@ -317,12 +304,8 @@ launchctl enable "gui/$UID/$LAUNCHCTL_LABEL"
 green "  launchd agent bootstrapped ($LAUNCHCTL_LABEL)"
 
 # Older installs built the wrapper inside the bridge; remove those binaries.
-[[ -L "$BIN_DIR" ]] || for stale in "$BIN_DIR/claude-cowork-imessage-helper" \
-    "$BIN_DIR/claude-cowork-imessage-confirm"; do
-    if [[ -f "$stale" && ! -L "$stale" ]]; then
-        rm -f "$stale"
-        yellow "  removed old in-bridge binary $stale (revoke its old FDA entry)"
-    fi
+for stale in "$BIN_DIR"/claude-cowork-imessage-{helper,confirm}; do
+    if [[ ! -L "$BIN_DIR" && -f "$stale" && ! -L "$stale" ]]; then rm -f "$stale"; yellow "  removed old in-bridge binary $stale (revoke its old FDA entry)"; fi
 done
 
 # ---- 7. finish ------------------------------------------------------------

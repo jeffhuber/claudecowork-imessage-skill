@@ -19,8 +19,7 @@ PRODUCT_ROOT="/Library/Application Support/ClaudeCoworkIMessage"
 USER_ROOT="$PRODUCT_ROOT/users/$UID"
 CODE_ROOT="$USER_ROOT/libexec"
 CONFIG_ROOT="$USER_ROOT/config"
-# Cowork must be able to see the bridge, so the bridge is untrusted input:
-# code installed as root must never be read from it.
+# Cowork must be able to see the bridge, so the bridge is untrusted input.
 BRIDGE_ROOT="${1:-${CLAUDE_COWORK_IMESSAGE_BRIDGE:-}}"
 if [[ -z "$BRIDGE_ROOT" ]]; then
     echo "Usage: $0 <bridge folder>  (run from a fresh clone of this repository)" >&2
@@ -33,19 +32,14 @@ fi
 BRIDGE_ROOT="$(cd "$BRIDGE_ROOT" && pwd -P)"
 # macOS volumes are usually case-insensitive: compare paths case-insensitively.
 shopt -s nocasematch
-case "$SOURCE_ROOT/" in
-    "$BRIDGE_ROOT"/*)
-        echo "Error: refusing to install trusted code from inside the bridge folder." >&2
-        echo "Cowork can modify files there. Run this installer from a fresh clone (see README)." >&2
-        exit 1
-        ;;
-esac
-case "$BRIDGE_ROOT/" in
-    "$REPO_ROOT"/*)
-        echo "Error: the bridge folder must not be inside the source clone: $BRIDGE_ROOT" >&2
-        exit 1
-        ;;
-esac
+if [[ "$SOURCE_ROOT/" == "$BRIDGE_ROOT"/* ]]; then
+    echo "Error: refusing to install trusted code from inside the bridge folder." >&2
+    echo "Cowork can modify files there. Run this installer from a fresh clone (see README)." >&2
+    exit 1
+elif [[ "$BRIDGE_ROOT/" == "$REPO_ROOT"/* ]]; then
+    echo "Error: the bridge folder must not be inside the source clone: $BRIDGE_ROOT" >&2
+    exit 1
+fi
 shopt -u nocasematch
 if [[ "$(uname)" != "Darwin" ]]; then
     echo "Error: the hardened installer only runs on macOS." >&2
@@ -281,14 +275,9 @@ launchctl bootstrap "gui/$UID" "$PLIST_DEST"
 launchctl enable "gui/$UID/$LABEL"
 
 # Older standard installs built an FDA wrapper in the bridge or per-user libexec; remove it.
-for stale_bin in "$BRIDGE_ROOT/bin" "$HOME/Library/Application Support/ClaudeCoworkIMessage/libexec/bin"; do
-    [[ -L "$stale_bin" ]] && continue
-    for stale in "$stale_bin/claude-cowork-imessage-helper" "$stale_bin/claude-cowork-imessage-confirm"; do
-        if [[ -f "$stale" && ! -L "$stale" ]]; then
-            rm -f "$stale"
-            echo "  removed old standard-install binary $stale (revoke its old FDA entry)"
-        fi
-    done
+for stale in "$BRIDGE_ROOT"/bin/claude-cowork-imessage-{helper,confirm} \
+    "$HOME/Library/Application Support/ClaudeCoworkIMessage/libexec/bin"/claude-cowork-imessage-{helper,confirm}; do
+    if [[ ! -L "$(dirname "$stale")" && -f "$stale" && ! -L "$stale" ]]; then rm -f "$stale"; echo "  removed old standard-install binary $stale (revoke its old FDA entry)"; fi
 done
 
 cat <<EOF
