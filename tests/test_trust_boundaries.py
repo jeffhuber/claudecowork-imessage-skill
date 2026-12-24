@@ -160,12 +160,13 @@ class StandardInstallerCodeRootTests(unittest.TestCase):
                 self.assertFalse((home / "Library" / "Application Support").exists())
 
     def test_doctor_standard_defaults_to_the_libexec_code_root(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            args = ["--bridge", td, "--standard", "--json", "--skip-launchd", "--skip-codesign", "--skip-chat-db"]
-            result = subprocess.run([sys.executable, str(SKILL_ROOT / "tools" / "doctor.py"), *args],
-                                    capture_output=True, text=True, env=dict(os.environ, HOME=td))
-            detail = json.loads(result.stdout)["checks"]["code_root"]["detail"]
-            self.assertTrue(detail.startswith(f"{td}/Library/Application Support/ClaudeCoworkIMessage/libexec "))
+        for standard in (["--standard"], []):
+            with self.subTest(standard=standard), tempfile.TemporaryDirectory() as td:
+                args = ["--bridge", td, *standard, "--json", "--skip-launchd", "--skip-codesign", "--skip-chat-db"]
+                report = json.loads(subprocess.run([sys.executable, str(SKILL_ROOT / "tools" / "doctor.py"), *args],
+                                                   capture_output=True, text=True, env=dict(os.environ, HOME=td)).stdout)
+                self.assertEqual(report["architecture"], "standard")
+                self.assertTrue(report["checks"]["code_root"]["detail"].startswith(f"{td}/Library/Application Support/ClaudeCoworkIMessage/libexec "))
 
     def test_wrapper_runs_code_outside_the_bridge(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claude-imessage-install-") as td:
