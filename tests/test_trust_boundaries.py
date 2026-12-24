@@ -200,6 +200,19 @@ class HardenedInstallerSourceTrustTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("inside the bridge folder", result.stderr)
 
+    def test_refuses_a_bridge_inside_the_source_clone(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="claude-imessage-hardened-") as td:
+            clone = self._clone(Path(os.path.realpath(td)))
+            for bridge in (clone, clone / "skills" / "imessage-review" / "bin"):
+                with self.subTest(bridge=bridge):
+                    result = subprocess.run(
+                        ["bash", str(clone / "skills" / "imessage-review" / "install-hardened.sh"),
+                         str(bridge)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("must not be inside the source clone", result.stderr)
+
     def test_requires_an_explicit_bridge(self) -> None:
         env = {k: v for k, v in os.environ.items() if k != "CLAUDE_COWORK_IMESSAGE_BRIDGE"}
         result = subprocess.run(

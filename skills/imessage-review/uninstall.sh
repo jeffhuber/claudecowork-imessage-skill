@@ -22,10 +22,16 @@ if [[ -f "$PLIST_DEST" ]]; then
     echo "  removed $PLIST_DEST"
 fi
 
-if [[ -d "$CODE_ROOT" && ! -L "$CODE_ROOT" ]]; then
-    chmod -R u+w "$CODE_ROOT"
-    rm -rf "$CODE_ROOT"
-    echo "  removed $CODE_ROOT"
+# Remove only the files install.sh puts there; never recurse into the tree.
+if [[ -d "$CODE_ROOT/bin" && ! -L "$CODE_ROOT" && ! -L "$CODE_ROOT/bin" ]]; then
+    for name in helper.py send_gate.py claude-cowork-imessage-helper \
+        claude-cowork-imessage-confirm; do
+        if [[ -f "$CODE_ROOT/bin/$name" && ! -L "$CODE_ROOT/bin/$name" ]]; then
+            rm -f "$CODE_ROOT/bin/$name"
+        fi
+    done
+    rmdir "$CODE_ROOT/bin" "$CODE_ROOT" 2>/dev/null || true
+    echo "  removed installed code from $CODE_ROOT"
 fi
 
 cat <<EOF

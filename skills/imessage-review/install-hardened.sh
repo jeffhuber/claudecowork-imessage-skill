@@ -42,6 +42,12 @@ case "$SOURCE_ROOT/" in
         exit 1
         ;;
 esac
+case "$BRIDGE_ROOT/" in
+    "$REPO_ROOT"/*)
+        echo "Error: the bridge folder must not be inside the source clone: $BRIDGE_ROOT" >&2
+        exit 1
+        ;;
+esac
 if [[ "$(uname)" != "Darwin" ]]; then
     echo "Error: the hardened installer only runs on macOS." >&2
     exit 1
@@ -128,7 +134,17 @@ done
 
 # Refuse to continue unless the helper, send gate, wrapper, and dialog sources
 # match the reviewed shared-core SHA-256 manifest.
-if ! "$PYTHON3_PATH" -I "$SHARED_CORE_CHECKER" "$REPO_ROOT" >/dev/null; then
+if ! "$PYTHON3_PATH" -I - "$SHARED_CORE_MANIFEST" <<'PYCHECK' ||
+import json, sys
+required = {
+    f"skills/imessage-review/bin/{name}"
+    for name in ("helper.py", "send_gate.py", "imessage_helper.c", "confirm_imessage_send.m")
+}
+with open(sys.argv[1], encoding="utf-8") as handle:
+    listed = {entry.get("path") for entry in json.load(handle).get("files", [])}
+raise SystemExit(0 if required <= listed else 1)
+PYCHECK
+    ! "$PYTHON3_PATH" -I "$SHARED_CORE_CHECKER" "$REPO_ROOT" >/dev/null; then
     echo "Error: source files do not match $SHARED_CORE_MANIFEST; refusing to install." >&2
     echo "Re-clone the repository and run the installer from the fresh clone." >&2
     exit 1
