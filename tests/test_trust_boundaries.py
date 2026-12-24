@@ -162,7 +162,8 @@ class StandardInstallerCodeRootTests(unittest.TestCase):
     def test_wrapper_runs_code_outside_the_bridge(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claude-imessage-install-") as td:
             root = Path(os.path.realpath(td))
-            bridge = root / "bridge"
+            bridge = root / "unrelated" / "bridge"
+            (root / "shared-core.json").write_text("{}")  # manifest of an unrelated checkout
             boot = subprocess.run(
                 ["bash", str(SKILL_ROOT / "bootstrap.sh"), str(bridge)],
                 capture_output=True, text=True, check=False,

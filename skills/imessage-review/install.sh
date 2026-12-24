@@ -108,7 +108,7 @@ fi
 
 # A clone carries shared-core.json; a bootstrapped bridge copy does not.
 SHARED_CORE_ROOT="$(cd "$INSTALL_ROOT/../.." && pwd -P)"
-if [[ -f "$SHARED_CORE_ROOT/shared-core.json" ]]; then
+if [[ "$SHARED_CORE_ROOT/skills/imessage-review" == "$INSTALL_ROOT" && -f "$SHARED_CORE_ROOT/shared-core.json" ]]; then
     if ! "$PYTHON3_PATH" -I "$SHARED_CORE_ROOT/tools/check_shared_core.py" "$SHARED_CORE_ROOT" >/dev/null; then
         red "Source files do not match shared-core.json; refusing to install."
         exit 1
