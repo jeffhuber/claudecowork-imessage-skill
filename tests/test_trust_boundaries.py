@@ -83,24 +83,18 @@ class ReadPolicySymlinkTests(unittest.TestCase):
             self.assertIn("invalid read policy value", log_text)
             self.assertNotIn(SECRET.lower(), log_text)
 
-    def test_unsafe_or_oversized_read_policy_fails_closed_in_baked_mode(self) -> None:
-        for contents, file_mode in (("blocklist\n", 0o620), ("blocklist" + " " * 100, 0o600)):
-            with self.subTest(file_mode=oct(file_mode)), tempfile.TemporaryDirectory() as td:
+    def test_unsafe_read_policy_fails_closed_but_keeps_blocklist(self) -> None:
+        cases = (("blocklist\n", 0o620, "allowlist"), ("blocklist" + " " * 100, 0o600, "allowlist"),
+                 (b"\xff", 0o600, "allowlist"), ("Blocklist\n", 0o600, "blocklist"))
+        for contents, file_mode, expected in cases:
+            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as td:
                 bridge = self._bridge(td)
                 policy_file = bridge / "contacts" / "read_policy.txt"
-                policy_file.write_text(contents)
+                policy_file.write_bytes(contents if isinstance(contents, bytes) else contents.encode())
                 policy_file.chmod(file_mode)
+                (bridge / "contacts" / "blocked_chats.txt").write_text("+15551234567\n")
                 policy, _ = self._load(bridge, "baked")
-                self.assertEqual(policy.mode, "allowlist")
-
-    def test_valid_read_policy_is_still_honored(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            bridge = self._bridge(td)
-            policy_file = bridge / "contacts" / "read_policy.txt"
-            policy_file.write_text("Blocklist\n")
-            policy_file.chmod(0o600)
-            policy, _ = self._load(bridge, "baked")
-            self.assertEqual(policy.mode, "blocklist")
+                self.assertEqual((policy.mode, policy.blocklist), (expected, ("+15551234567",)))
 
 
 def _write_stub(directory: Path, name: str, body: str) -> None:

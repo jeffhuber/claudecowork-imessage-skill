@@ -778,6 +778,10 @@ def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: 
 READ_POLICY_MAX_BYTES = 64
 
 
+class UnsafePolicyDirectory(UnsafeRuntimePath):
+    """The policy directory itself, not just read_policy.txt, failed a no-follow open."""
+
+
 def _open_policy_dir() -> int:
     """Open POLICY_ROOT without following a symlink in any Cowork-writable component."""
     try:
@@ -801,7 +805,12 @@ def _open_policy_dir() -> int:
 
 def _read_policy_mode() -> str:
     """Read read_policy.txt without following symlinks or trusting its content."""
-    dir_fd = _open_policy_dir()
+    try:
+        dir_fd = _open_policy_dir()
+    except FileNotFoundError:
+        raise
+    except (OSError, UnsafeRuntimePath) as exc:
+        raise UnsafePolicyDirectory(str(exc)) from exc
     try:
         fd = os.open(READ_POLICY_PATH.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
     finally:
@@ -843,7 +852,9 @@ def load_privacy_policy() -> PrivacyPolicy:
         except (OSError, UnsafeRuntimePath, UnicodeDecodeError) as exc:
             reason = str(exc) if isinstance(exc, UnsafeRuntimePath) else type(exc).__name__
             log(f"read_policy.txt rejected ({reason}); failing closed in allowlist mode")
-            mode, untrusted_dir = "allowlist", POLICY_ROOT
+            mode = "allowlist"
+            if isinstance(exc, UnsafePolicyDirectory):
+                untrusted_dir = POLICY_ROOT
 
         if mode not in ("allowlist", "blocklist"):
             log("invalid read policy value; failing closed in allowlist mode")
