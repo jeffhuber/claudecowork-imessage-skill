@@ -288,6 +288,16 @@ fi
 launchctl bootstrap "gui/$UID" "$PLIST_DEST"
 launchctl enable "gui/$UID/$LABEL"
 
+# Older standard installs built an FDA wrapper inside the bridge; remove it.
+[[ -L "$BRIDGE_ROOT/bin" ]] || for stale in \
+    "$BRIDGE_ROOT/bin/claude-cowork-imessage-helper" \
+    "$BRIDGE_ROOT/bin/claude-cowork-imessage-confirm"; do
+    if [[ -f "$stale" && ! -L "$stale" ]]; then
+        rm -f "$stale"
+        echo "  removed old in-bridge binary $stale (revoke its old FDA entry)"
+    fi
+done
+
 cat <<EOF
 
 Hardened install complete.

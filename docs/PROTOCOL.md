@@ -96,7 +96,9 @@ remaining directories under the user-owned bridge root:
 └── nonces/                            # Short-lived send-preview nonces
 ```
 
-For a standard install, `<code-root>` and `<bridge-folder>` are the same path.
+`<code-root>` is never inside the bridge: standard installs use
+`~/Library/Application Support/ClaudeCoworkIMessage/libexec`, hardened installs
+the root-owned path above.
 Hardened allowlist entries live separately in a root-owned config directory.
 
 ## Request Format
