@@ -233,6 +233,8 @@ class DoctorTests(unittest.TestCase):
                     str(SKILL_ROOT / "tools" / "doctor.py"),
                     "--bridge",
                     str(bridge),
+                    "--code-root",
+                    str(bridge),
                     "--json",
                     "--skip-launchd",
                     "--skip-codesign",

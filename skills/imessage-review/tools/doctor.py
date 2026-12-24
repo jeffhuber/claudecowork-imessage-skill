@@ -43,8 +43,9 @@ def run(command: list[str]) -> subprocess.CompletedProcess[str]:
 
 def inspect_install(args: argparse.Namespace) -> dict[str, Any]:
     bridge = absolute_path_preserving_dotdot(args.bridge)
-    code_root = absolute_path_preserving_dotdot(args.code_root or bridge)
-    hardened = code_root != bridge
+    standard_root = pathlib.Path.home() / "Library/Application Support/ClaudeCoworkIMessage/libexec"
+    code_root = absolute_path_preserving_dotdot(args.code_root or standard_root)
+    hardened = args.code_root is not None and not args.standard and code_root.resolve() not in (bridge.resolve(), standard_root.resolve())
     expected_code_uid = 0 if hardened else os.getuid()
     checks: dict[str, dict[str, str]] = {}
 
@@ -185,6 +186,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge", required=True, type=pathlib.Path)
     parser.add_argument("--code-root", type=pathlib.Path)
+    parser.add_argument("--standard", action="store_true", help="user-owned code root")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--skip-launchd", action="store_true")
     parser.add_argument("--skip-codesign", action="store_true")

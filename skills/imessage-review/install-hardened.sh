@@ -1,5 +1,6 @@
 #!/bin/bash
 # Install trusted code root-owned and keep request/response state user-owned.
+# Run from a fresh clone, never the bridge: ./install-hardened.sh "<bridge folder>"
 
 set -euo pipefail
 PATH="/usr/bin:/bin:/usr/sbin:/sbin"
@@ -9,19 +10,41 @@ if [[ "$EUID" -eq 0 ]]; then
     echo "Error: run this script as your normal user; it invokes sudo narrowly." >&2
     exit 1
 fi
-if [[ "$(uname)" != "Darwin" ]]; then
-    echo "Error: the hardened installer only runs on macOS." >&2
-    exit 1
-fi
 
 SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "$SOURCE_ROOT/../.." && pwd -P)"
+SHARED_CORE_MANIFEST="$REPO_ROOT/shared-core.json"
+SHARED_CORE_CHECKER="$REPO_ROOT/tools/check_shared_core.py"
 PRODUCT_ROOT="/Library/Application Support/ClaudeCoworkIMessage"
 USER_ROOT="$PRODUCT_ROOT/users/$UID"
 CODE_ROOT="$USER_ROOT/libexec"
 CONFIG_ROOT="$USER_ROOT/config"
-# Cowork must be able to see the bridge. By default this is the selected
-# folder into which bootstrap.sh copied this installer.
-BRIDGE_ROOT="${CLAUDE_COWORK_IMESSAGE_BRIDGE:-$SOURCE_ROOT}"
+# Cowork must be able to see the bridge, so the bridge is untrusted input.
+BRIDGE_ROOT="${1:-${CLAUDE_COWORK_IMESSAGE_BRIDGE:-}}"
+if [[ -z "$BRIDGE_ROOT" ]]; then
+    echo "Usage: $0 <bridge folder>  (run from a fresh clone of this repository)" >&2
+    exit 2
+fi
+if [[ -L "$BRIDGE_ROOT" || ! -d "$BRIDGE_ROOT" ]]; then
+    echo "Error: bridge must be an existing directory, not a symlink: $BRIDGE_ROOT" >&2
+    exit 1
+fi
+BRIDGE_ROOT="$(cd "$BRIDGE_ROOT" && pwd -P)"
+# macOS volumes are usually case-insensitive: compare paths case-insensitively.
+shopt -s nocasematch
+if [[ "$SOURCE_ROOT/" == "$BRIDGE_ROOT"/* ]]; then
+    echo "Error: refusing to install trusted code from inside the bridge folder." >&2
+    echo "Cowork can modify files there. Run this installer from a fresh clone (see README)." >&2
+    exit 1
+elif [[ "$BRIDGE_ROOT/" == "$REPO_ROOT"/* ]]; then
+    echo "Error: the bridge folder must not be inside the source clone: $BRIDGE_ROOT" >&2
+    exit 1
+fi
+shopt -u nocasematch
+if [[ "$(uname)" != "Darwin" ]]; then
+    echo "Error: the hardened installer only runs on macOS." >&2
+    exit 1
+fi
 PLIST_TEMPLATE="$SOURCE_ROOT/com.jeffhuber.claudecowork-imessage.plist.template"
 PLIST_DEST="$HOME/Library/LaunchAgents/com.jeffhuber.claudecowork-imessage.plist"
 LABEL="com.jeffhuber.claudecowork-imessage"
@@ -83,6 +106,8 @@ if ! hardened_python_is_trusted "$PYTHON3_PATH"; then
 fi
 
 for path in \
+    "$SHARED_CORE_MANIFEST" \
+    "$SHARED_CORE_CHECKER" \
     "$SOURCE_ROOT/bin/helper.py" \
     "$SOURCE_ROOT/bin/send_gate.py" \
     "$SOURCE_ROOT/bin/imessage_helper.c" \
@@ -100,6 +125,17 @@ for path in \
     fi
 done
 
+if ! imessage_manifest_covers_core "$PYTHON3_PATH" "$SHARED_CORE_MANIFEST" ||
+    ! "$PYTHON3_PATH" -I "$SHARED_CORE_CHECKER" "$REPO_ROOT" >/dev/null; then
+    echo "Error: source files do not match $SHARED_CORE_MANIFEST; refusing to install." >&2
+    echo "Re-clone the repository and run the installer from the fresh clone." >&2
+    exit 1
+fi
+
+if [[ "$BRIDGE_ROOT" == / || "$BRIDGE_ROOT" -ef "$HOME" || ! -d "$BRIDGE_ROOT/contacts" ]]; then
+    echo "Error: not a bootstrapped bridge folder (no contacts/): $BRIDGE_ROOT" >&2
+    exit 1
+fi
 for path in "$BRIDGE_ROOT/control" "$BRIDGE_ROOT/control/requests" \
     "$BRIDGE_ROOT/control/responses" "$BRIDGE_ROOT/contacts"; do
     require_safe_runtime_entry "$path" directory
@@ -111,7 +147,6 @@ for path in "$BRIDGE_ROOT/control/log.txt" \
 done
 mkdir -p "$BRIDGE_ROOT/control/requests" "$BRIDGE_ROOT/control/responses" \
     "$BRIDGE_ROOT/contacts"
-BRIDGE_ROOT="$(cd "$BRIDGE_ROOT" && pwd -P)"
 touch "$BRIDGE_ROOT/control/log.txt"
 chmod 700 "$BRIDGE_ROOT" "$BRIDGE_ROOT/control" \
     "$BRIDGE_ROOT/control/requests" "$BRIDGE_ROOT/control/responses" \
@@ -139,7 +174,7 @@ if [[ ! -e "$ALLOWLIST" ]]; then
     sudo /usr/bin/install -o root -g wheel -m 600 \
         "$SOURCE_ROOT/contacts/allowed_chats.txt.template" "$ALLOWLIST"
 fi
-if ! "$PYTHON3_PATH" - "$ALLOWLIST" <<'PYCHECK'; then
+if ! "$PYTHON3_PATH" -I - "$ALLOWLIST" <<'PYCHECK'; then
 import os
 import stat
 import sys
@@ -202,7 +237,7 @@ sudo /usr/bin/install -o root -g wheel -m 555 \
     "$SOURCE_ROOT/tools/configure_allowlist.py" "$CODE_ROOT/tools/configure_allowlist.py"
 
 mkdir -p "$(dirname "$PLIST_DEST")"
-"$PYTHON3_PATH" - "$CODE_ROOT" "$BRIDGE_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
+"$PYTHON3_PATH" -I - "$CODE_ROOT" "$BRIDGE_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
 import sys
 import xml.etree.ElementTree as ET
 
@@ -217,7 +252,7 @@ PYGEN
 chmod 644 "$PLIST_DEST"
 
 if [[ -e "$LEGACY_PLIST" || -L "$LEGACY_PLIST" ]]; then
-    if "$PYTHON3_PATH" "$LEGACY_MIGRATOR" \
+    if "$PYTHON3_PATH" -I "$LEGACY_MIGRATOR" \
         --plist "$LEGACY_PLIST" \
         --program "$LEGACY_WRAPPER" \
         --watch "$BRIDGE_ROOT/control/requests"; then
@@ -238,6 +273,12 @@ if launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1; then
 fi
 launchctl bootstrap "gui/$UID" "$PLIST_DEST"
 launchctl enable "gui/$UID/$LABEL"
+
+# Older standard installs built an FDA wrapper in the bridge or per-user libexec; remove it.
+for stale in "$BRIDGE_ROOT"/bin/claude-cowork-imessage-{helper,confirm} \
+    "$HOME/Library/Application Support/ClaudeCoworkIMessage/libexec/bin"/claude-cowork-imessage-{helper,confirm}; do
+    if [[ ! -L "$(dirname "$stale")" && -f "$stale" && ! -L "$stale" ]]; then rm -f "$stale"; echo "  removed old standard-install binary $stale (revoke its old FDA entry)"; fi
+done
 
 cat <<EOF
 

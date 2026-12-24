@@ -14,7 +14,7 @@ _imessage_python_path() {
 _imessage_python_is_supported() {
     local candidate="$1"
     [[ -x "$candidate" ]] &&
-        "$candidate" -c 'import os, sys; raise SystemExit(sys.version_info < (3, 9) or os.open not in os.supports_dir_fd)' 2>/dev/null
+        "$candidate" -I -c 'import os, sys; raise SystemExit(sys.version_info < (3, 9) or os.open not in os.supports_dir_fd)' 2>/dev/null
 }
 
 hardened_python_is_trusted() {
@@ -64,4 +64,10 @@ find_supported_python() {
         fi
     done
     return 1
+}
+
+# Succeeds only if shared-core.json ($2) lists all four FDA-trusted core sources.
+imessage_manifest_covers_core() {
+    "$1" -I -c 'import json, sys; listed = {f.get("path") for f in json.load(open(sys.argv[1])).get("files", [])}
+sys.exit(not {"skills/imessage-review/bin/" + n for n in ("helper.py", "send_gate.py", "imessage_helper.c", "confirm_imessage_send.m")} <= listed)' "$2"
 }

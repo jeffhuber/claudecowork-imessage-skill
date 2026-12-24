@@ -6,6 +6,9 @@ reported by the `status` action.
 
 ## Unreleased
 
+- Security: `install.sh` installs code in `~/Library/Application Support/ClaudeCoworkIMessage/libexec`, not the bridge (re-grant FDA).
+- Security: clone installs require a matching `shared-core.json` (hardened refuses the bridge); policy files are read without following symlinks and never logged.
+
 ## 1.4.8 - 2026-09-13
 
 - Sync shared-core from grokbot-imessage-skill v1.4.8 (post-iMessage #54): fixed

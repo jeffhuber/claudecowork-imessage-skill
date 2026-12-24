@@ -284,7 +284,7 @@ You can verify what's actually on your disk:
   against a local clone.
 - After install, verify the LaunchAgent plist under
   `~/Library/LaunchAgents/com.jeffhuber.claudecowork-imessage.plist` points only
-  at the selected wrapper: the bridge-folder binary in standard mode or the
+  at the selected wrapper: the per-user `libexec` binary in standard mode or the
   root-owned code-root binary in hardened mode. It must carry no other
   arguments.
 

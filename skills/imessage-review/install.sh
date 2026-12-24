@@ -5,7 +5,7 @@
 #   1. Sanity-checks that we're on macOS with the Xcode Command Line Tools
 #      installed (for clang + codesign).
 #   2. Creates control/requests, control/responses, and contacts/ if missing.
-#   3. Locks down the Python worker and send-gate module.
+#   3. Copies the Python worker and send-gate module out of the bridge.
 #   4. Compiles the FDA wrapper and native send-confirmation helper.
 #   5. Ad-hoc code-signs the wrapper so macOS can give FDA a stable identity
 #      to attach to. Re-signing on content-identical rebuilds keeps the grant.
@@ -33,9 +33,15 @@ CONTACTS_DIR="$INSTALL_ROOT/contacts"
 HELPER_PY="$BIN_DIR/helper.py"
 SEND_GATE_PY="$BIN_DIR/send_gate.py"
 WRAPPER_SRC="$BIN_DIR/imessage_helper.c"
-WRAPPER_BIN="$BIN_DIR/claude-cowork-imessage-helper"
 CONFIRM_SRC="$BIN_DIR/confirm_imessage_send.m"
-CONFIRM_BIN="$BIN_DIR/claude-cowork-imessage-confirm"
+# FDA-executed code lives outside the bridge, which Cowork can write.
+PRODUCT_DATA_ROOT="$HOME/Library/Application Support/ClaudeCoworkIMessage"
+CODE_ROOT="$PRODUCT_DATA_ROOT/libexec"
+CODE_BIN="$CODE_ROOT/bin"
+CODE_HELPER_PY="$CODE_BIN/helper.py"
+CODE_SEND_GATE_PY="$CODE_BIN/send_gate.py"
+WRAPPER_BIN="$CODE_BIN/claude-cowork-imessage-helper"
+CONFIRM_BIN="$CODE_BIN/claude-cowork-imessage-confirm"
 PLIST_TEMPLATE="$INSTALL_ROOT/com.jeffhuber.claudecowork-imessage.plist.template"
 PLIST_DEST="$HOME/Library/LaunchAgents/com.jeffhuber.claudecowork-imessage.plist"
 LAUNCHCTL_LABEL="com.jeffhuber.claudecowork-imessage"
@@ -99,6 +105,18 @@ if ! PYTHON3_PATH="$(find_supported_python 0)"; then
     exit 1
 fi
 
+# A clone must carry a matching shared-core.json; a bootstrapped bridge copy cannot be verified.
+SHARED_CORE_ROOT="$(cd "$INSTALL_ROOT/../.." && pwd -P)"
+if [[ "$SHARED_CORE_ROOT/skills/imessage-review" == "$INSTALL_ROOT" ]]; then
+    if [[ ! -f "$SHARED_CORE_ROOT/shared-core.json" ]] || ! imessage_manifest_covers_core "$PYTHON3_PATH" "$SHARED_CORE_ROOT/shared-core.json" ||
+        ! "$PYTHON3_PATH" -I "$SHARED_CORE_ROOT/tools/check_shared_core.py" "$SHARED_CORE_ROOT" >/dev/null; then
+        red "Source files do not match shared-core.json; refusing to install."
+        exit 1
+    fi
+else
+    yellow "Sources not verified against shared-core.json. For verified code, run install-hardened.sh from a fresh clone."
+fi
+
 if [[ ! -f "$WRAPPER_SRC" ]]; then
     red "Missing $WRAPPER_SRC"
     exit 1
@@ -129,8 +147,8 @@ if [[ ! -f "$INSTALL_ROOT/contacts/allowed_chats.txt.template" ]]; then
 fi
 
 bold "Claude Cowork iMessage helper installer"
-echo "  install root : $INSTALL_ROOT"
-echo "  helper.py    : $HELPER_PY"
+echo "  bridge root  : $INSTALL_ROOT"
+echo "  code root    : $CODE_ROOT"
 echo "  wrapper bin  : $WRAPPER_BIN"
 echo "  launchd plist: $PLIST_DEST"
 echo
@@ -185,16 +203,26 @@ if [[ ! -f "$CONTACTS_DIR/read_policy.txt" ]]; then
     green "  created $CONTACTS_DIR/read_policy.txt (blocklist)"
 fi
 
-# ---- 3. lock down Python code --------------------------------------------
-chmod 500 "$HELPER_PY" "$SEND_GATE_PY"
-green "  chmod 500 $HELPER_PY and $SEND_GATE_PY"
+# ---- 3. private code root outside the bridge -----------------------------
+shopt -s nocasematch
+if [[ "$CODE_ROOT/" == "$INSTALL_ROOT"/* || "$INSTALL_ROOT/" == "$PRODUCT_DATA_ROOT"/* ]]; then
+    red "Code root and bridge must not contain each other: $CODE_ROOT, $INSTALL_ROOT"
+    exit 1
+fi
+shopt -u nocasematch
+for path in "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"; do require_safe_runtime_entry "$path" directory; done
+for path in "$CODE_HELPER_PY" "$CODE_SEND_GATE_PY" "$WRAPPER_BIN" "$CONFIRM_BIN"; do require_safe_runtime_entry "$path" file; done
+mkdir -p "$CODE_BIN"
+chmod 700 "$PRODUCT_DATA_ROOT" "$CODE_ROOT" "$CODE_BIN"
+install -m 500 "$HELPER_PY" "$SEND_GATE_PY" "$CODE_BIN/"
+green "  installed helper.py and send_gate.py into $CODE_BIN"
 
 # ---- 4. build wrapper binary --------------------------------------------
 bold "Building wrapper binary..."
 
 clang -Wall -Wextra -Werror -O2 \
-    -DHELPER_SCRIPT="\"$HELPER_PY\"" \
-    -DSEND_GATE_SCRIPT="\"$SEND_GATE_PY\"" \
+    -DHELPER_SCRIPT="\"$CODE_HELPER_PY\"" \
+    -DSEND_GATE_SCRIPT="\"$CODE_SEND_GATE_PY\"" \
     -DCONFIRM_HELPER="\"$CONFIRM_BIN\"" \
     -DBRIDGE_ROOT="\"$INSTALL_ROOT\"" \
     -DHELPER_DISPLAY_NAME='"claude-cowork-imessage-helper"' \
@@ -226,7 +254,7 @@ echo "  cdhash: ${CDHASH:-unknown}"
 mkdir -p "$(dirname "$PLIST_DEST")"
 
 # Use Python to generate the plist with proper XML escaping instead of sed.
-"$PYTHON3_PATH" - "$INSTALL_ROOT" "$INSTALL_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
+"$PYTHON3_PATH" -I - "$CODE_ROOT" "$INSTALL_ROOT" "$PLIST_DEST" "$PLIST_TEMPLATE" <<'PYGEN'
 import sys, xml.etree.ElementTree as ET
 
 code_root, bridge_root, dest, template = sys.argv[1:]
@@ -275,6 +303,11 @@ launchctl bootstrap "gui/$UID" "$PLIST_DEST"
 launchctl enable "gui/$UID/$LAUNCHCTL_LABEL"
 green "  launchd agent bootstrapped ($LAUNCHCTL_LABEL)"
 
+# Older installs built the wrapper inside the bridge; remove those binaries.
+for stale in "$BIN_DIR"/claude-cowork-imessage-{helper,confirm}; do
+    if [[ ! -L "$BIN_DIR" && -f "$stale" && ! -L "$stale" ]]; then rm -f "$stale"; yellow "  removed old in-bridge binary $stale (revoke its old FDA entry)"; fi
+done
+
 # ---- 7. finish ------------------------------------------------------------
 echo
 bold "Install complete."
@@ -299,5 +332,5 @@ echo "    System Settings -> Privacy & Security -> Automation"
 echo "  (This is a separate permission from Full Disk Access.)"
 echo
 echo "Logs: $CONTROL_DIR/log.txt"
-echo "Doctor: \"$PYTHON3_PATH\" $INSTALL_ROOT/tools/doctor.py --bridge $INSTALL_ROOT"
+echo "Doctor: \"$PYTHON3_PATH\" \"$INSTALL_ROOT/tools/doctor.py\" --bridge \"$INSTALL_ROOT\" --code-root \"$CODE_ROOT\" --standard"
 echo "Uninstall: ./uninstall.sh"

@@ -529,7 +529,8 @@ class ProductModeTests(unittest.TestCase):
             helper.WRAPPER_MODE = "product"
             helper.ALLOWLIST_PATH = allowed_file
             
-            policy = helper.load_privacy_policy()
+            with mock.patch.object(helper, "BLOCKLIST_PATH", policy_dir / "blocked_chats.txt"):
+                policy = helper.load_privacy_policy()
             self.assertEqual(len(policy.allowlist), 1)
         finally:
             helper.WRAPPER_MODE = old_wrapper_mode
@@ -907,8 +908,8 @@ class Core5aTests(unittest.TestCase):
             fake_stat.st_uid = 0  # root
             fake_stat.st_size = original_stat.st_size
             
-            # Patch Path.lstat at the module level where _load_list calls it
-            with mock.patch('pathlib.Path.lstat', return_value=fake_stat):
+            # Patch os.fstat where _load_list checks the opened file
+            with mock.patch.object(helper.os, "fstat", return_value=fake_stat):
                 entries = helper._load_list(allowlist_path, require_uid_owner=True)
             
             # Root-owned should satisfy uid check (not be rejected)
