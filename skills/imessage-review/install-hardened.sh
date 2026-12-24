@@ -33,6 +33,8 @@ if [[ -L "$BRIDGE_ROOT" || ! -d "$BRIDGE_ROOT" ]]; then
     exit 1
 fi
 BRIDGE_ROOT="$(cd "$BRIDGE_ROOT" && pwd -P)"
+# macOS volumes are usually case-insensitive: compare paths case-insensitively.
+shopt -s nocasematch
 case "$SOURCE_ROOT/" in
     "$BRIDGE_ROOT"/*)
         echo "Error: refusing to install trusted code from inside the bridge folder." >&2
@@ -48,6 +50,7 @@ case "$BRIDGE_ROOT/" in
         exit 1
         ;;
 esac
+shopt -u nocasematch
 if [[ "$(uname)" != "Darwin" ]]; then
     echo "Error: the hardened installer only runs on macOS." >&2
     exit 1
