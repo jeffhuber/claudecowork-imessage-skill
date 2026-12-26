@@ -108,6 +108,7 @@ def install_entries(path: Path, entries: list[str]) -> None:
         ).stdout
         if installed != content.encode("utf-8"):
             raise RuntimeError("staged allowlist content does not match the requested entries")
+        subprocess.run([sudo, "/bin/chmod", "-N", staged], check=True)
         subprocess.run([sudo, "/bin/chmod", "+a", f"user:{user} allow read", staged], check=True)
         subprocess.run([sudo, "/bin/mv", "-f", staged, str(path)], check=True)
     finally:

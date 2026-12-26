@@ -740,7 +740,7 @@ class HardenedInstallerTests(unittest.TestCase):
         programs = [call[0][1] for call in calls]
         self.assertEqual(
             programs,
-            ["/usr/bin/mktemp", "/usr/bin/tee", "/bin/cat", "/bin/chmod", "/bin/mv", "/bin/rm"],
+            ["/usr/bin/mktemp", "/usr/bin/tee", "/bin/cat", "/bin/chmod", "/bin/chmod", "/bin/mv", "/bin/rm"],
         )
         self.assertEqual(calls[0][0][2], str(path.with_name(f".{path.name}.XXXXXX")))
         argv, kwargs = calls[1]
@@ -750,7 +750,8 @@ class HardenedInstallerTests(unittest.TestCase):
             (configure_allowlist.HEADER + "+14155551234\na@example.com\n").encode(),
         )
         self.assertTrue(all(call[0][0] == "/usr/bin/sudo" for call in calls))
-        self.assertEqual(calls[4][0][2:], ["-f", staged, str(path)])
+        self.assertEqual(calls[3][0][2:], ["-N", staged])
+        self.assertEqual(calls[5][0][2:], ["-f", staged, str(path)])
 
     def test_allowlist_install_rejects_mismatched_installed_content(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "does not match"):
