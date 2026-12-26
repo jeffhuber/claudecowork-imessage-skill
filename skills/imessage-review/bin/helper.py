@@ -1475,7 +1475,6 @@ _AUTO_PATTERNS = re.compile(
     ),
     re.IGNORECASE,
 )
-_AUTO_SCAN_CHARS = 1000
 _SHORT_CODE = re.compile(r"^[+]?[0-9]{3,6}$")
 _REACTION_PREFIX = re.compile(
     r"^(liked|loved|laughed at|emphasized|questioned|disliked|reacted|removed a)"
@@ -1496,7 +1495,7 @@ def is_automated(chat_id: str, text: str) -> bool:
         return True
     if not text:
         return False
-    return bool(_AUTO_PATTERNS.search(text[:_AUTO_SCAN_CHARS]))
+    return bool(_AUTO_PATTERNS.search(text))
 
 
 def is_low_signal(text: str) -> bool:

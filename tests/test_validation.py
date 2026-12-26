@@ -220,6 +220,7 @@ class RedactionPrivacyFilters(unittest.TestCase):
         self.assertFalse(helper._AUTO_PATTERNS.search("your " * 5000 + "lyft:" * 5000))
         self.assertLess(time.monotonic() - start, 0.5)
         self.assertTrue(helper.is_automated("+14155551234", "Your Acme verification code: 1234"))
+        self.assertTrue(helper.is_automated("+14155551234", "hi " * 2000 + "your code is 1234"))
 
     def test_real_person_not_automated(self):
         self.assertFalse(helper.is_automated(
