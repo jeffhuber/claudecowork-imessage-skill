@@ -209,10 +209,10 @@ The `send_nonce` is the one returned by the preceding `send_preview`. The
 `to`, `text`, and `service` must match the preview exactly — change any of
 them and you'll need to `send_preview` again.
 
-The helper writes `text` to a temporary UTF-8 file, shells out to
-`/usr/bin/osascript` only after a native confirmation window shows the exact
-phone/email, service, and complete body. The tempfile is always removed, even
-on failure or cancellation.
+The helper shells out to `/usr/bin/osascript` only after a native confirmation
+window shows the exact phone/email, service, and complete body. The script
+carries `text` and `to` only as code-point lists, never as script source or
+process arguments.
 
 Response on success includes `sent: {to, resolved_name, service,
 text_length, sent_at}`. On failure, the helper returns an error. Typical

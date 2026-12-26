@@ -162,6 +162,25 @@ print(module.ALLOWLIST_PATH)
         )
         self.assertFalse(helper.is_read_allowed("+15552345678", "", email_policy))
 
+    def test_allowlisted_sender_does_not_open_unlisted_group_chat(self) -> None:
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("+15551234567",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+15551234567", "+15551234567", policy))
+        self.assertFalse(helper.is_read_allowed("chat123456789", "+15551234567", policy))
+        self.assertFalse(helper.is_read_allowed("+445551234567", "", policy))
+        self.assertFalse(helper.is_read_allowed("5551234567@example.com", "", policy))
+        group_policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("chat123456789",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("chat123456789", "+15559876543", group_policy))
+
+    def test_review_group_labels_use_only_visible_contacts(self) -> None:
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("chat123456789",), blocklist=())
+        msgs = [{"chat_id": "chat123456789", "sender": "+15552345678", "display_name": "",
+                 "ts_ns": 1, "ts": "t", "is_from_me": False, "text": "dinner tonight?"}]
+        with mock.patch.object(helper, "fetch_messages", return_value=msgs), \
+                mock.patch.object(helper, "load_chat_participants",
+                                  return_value={"chat123456789": ["+15552345678"]}):
+            out = helper.action_review({"days": 1}, None, {"+15552345678": "Bob Secret"}, policy)
+        self.assertNotIn("Bob", json.dumps(out))
+
     def test_bare_ambiguous_allowlist_entries_do_not_authorize(self) -> None:
         # Non-NANP bare number and invalid NANP exchange (0/1) cannot authorize
         for bad_entry, handle in (

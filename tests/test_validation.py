@@ -213,6 +213,15 @@ class RedactionPrivacyFilters(unittest.TestCase):
         self.assertTrue(helper.is_automated(
             "+14029519951", "Lyft: Grace requested a ride"))
 
+    def test_automated_patterns_are_linear_time(self):
+        import time
+        start = time.monotonic()
+        self.assertFalse(helper.is_automated("+14155551234", "your " * 50000))
+        self.assertFalse(helper._AUTO_PATTERNS.search("your " * 5000 + "lyft:" * 5000))
+        self.assertLess(time.monotonic() - start, 2.0)
+        self.assertTrue(helper.is_automated("+14155551234", "Your Acme verification code: 1234"))
+        self.assertTrue(helper.is_automated("+14155551234", "hi " * 2000 + "your code is 1234"))
+
     def test_real_person_not_automated(self):
         self.assertFalse(helper.is_automated(
             "+14155551234", "Hey, are you around for dinner Saturday?"))
