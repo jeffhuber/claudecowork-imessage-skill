@@ -706,102 +706,75 @@ class HardenedInstallerTests(unittest.TestCase):
         self.assertIn("{{BRIDGE_ROOT}}/control/requests", template)
         self.assertNotIn("{{INSTALL_ROOT}}", template)
 
-    def test_allowlist_install_creates_tempfile_in_private_directory(self) -> None:
-        """Tempfile for allowlist install must be in a user-owned private directory."""
-        with tempfile.TemporaryDirectory(prefix="claudecowork-allowlist-temp-test-") as td:
-            product_root = Path(td)
-            product_root.chmod(0o700)
-            user_dir = product_root / "users" / str(os.getuid())
-            config_dir = user_dir / "config"
-            config_dir.mkdir(parents=True, mode=0o700)
-            allowlist = config_dir / "allowed_chats.txt"
-            
-            # Track where NamedTemporaryFile creates files
-            temp_locations = []
-            staging_dirs = []
-            original_named_temp = tempfile.NamedTemporaryFile
-            original_mkdtemp = tempfile.mkdtemp
-            
-            def track_tempfile(*args, **kwargs):
-                handle = original_named_temp(*args, **kwargs)
-                temp_locations.append(Path(handle.name).parent)
-                return handle
-            
-            def track_mkdtemp(*args, **kwargs):
-                dir_path = original_mkdtemp(*args, **kwargs)
-                staging_dirs.append(Path(dir_path))
-                return dir_path
-            
-            with mock.patch.object(configure_allowlist, "PRODUCT_ROOT", product_root):
-                with mock.patch.object(tempfile, "NamedTemporaryFile", track_tempfile):
-                    with mock.patch.object(tempfile, "mkdtemp", track_mkdtemp):
-                        # Mock subprocess.run to avoid actually calling sudo
-                        with mock.patch.object(subprocess, "run") as mock_run:
-                            mock_run.return_value = mock.Mock(returncode=0)
-                            try:
-                                configure_allowlist.install_entries(allowlist, ["+14155551234"])
-                            except Exception:
-                                pass  # We're only testing where the temp file was created
-            
-            # Verify a staging directory was created
-            self.assertEqual(len(staging_dirs), 1)
-            staging_dir = staging_dirs[0]
-            
-            # Verify the temp file was created in the staging directory
-            self.assertEqual(len(temp_locations), 1)
-            temp_parent = temp_locations[0]
-            self.assertEqual(temp_parent, staging_dir)
-            
-            # Verify staging directory is NOT the config directory
-            self.assertNotEqual(os.path.realpath(staging_dir), os.path.realpath(config_dir))
-    
-    def test_allowlist_install_works_with_root_owned_parent(self) -> None:
-        """Allowlist install must work when destination parent is root-owned."""
-        with tempfile.TemporaryDirectory(prefix="claudecowork-hardened-test-") as td:
-            # Simulate hardened install layout: root-owned parent directory
-            product_root = Path(td)
-            user_dir = product_root / "users" / str(os.getuid())
-            config_dir = user_dir / "config"
-            config_dir.mkdir(parents=True, mode=0o755)
-            allowlist = config_dir / "allowed_chats.txt"
-            
-            # Simulate root-owned parent (we can't actually make it root-owned in tests,
-            # but we can verify the staging directory is separate)
-            staging_dirs = []
-            original_mkdtemp = tempfile.mkdtemp
-            
-            def track_mkdtemp(*args, **kwargs):
-                dir_path = original_mkdtemp(*args, **kwargs)
-                staging_dirs.append(Path(dir_path))
-                return dir_path
-            
-            with mock.patch.object(configure_allowlist, "PRODUCT_ROOT", product_root):
-                with mock.patch.object(tempfile, "mkdtemp", track_mkdtemp):
-                    # Mock subprocess.run to avoid actually calling sudo
-                    with mock.patch.object(subprocess, "run") as mock_run:
-                        mock_run.return_value = mock.Mock(returncode=0)
-                        try:
-                            configure_allowlist.install_entries(allowlist, ["+14155551234"])
-                        except Exception as e:
-                            # Only propagate if it's not a cleanup-related error
-                            if "staging directory" in str(e).lower():
-                                raise
-            
-            # Verify a separate staging directory was created
-            self.assertEqual(len(staging_dirs), 1)
-            staging_dir = staging_dirs[0]
-            
-            # Verify staging directory is NOT the root-owned config directory
-            self.assertNotEqual(staging_dir, config_dir)
-            self.assertNotEqual(staging_dir.parent, config_dir)
-            
-            # Verify staging directory is in /tmp or similar temporary location
-            self.assertTrue(
-                str(staging_dir).startswith("/tmp/") or 
-                str(staging_dir).startswith(str(tempfile.gettempdir())),
-                f"Staging dir {staging_dir} should be in temp location"
-            )
+    def _run_allowlist_install(self, tamper: bytes | None = None) -> list:
+        calls = self.calls = []
 
+        def fake_run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            stdout = b""
+            if argv[1] == "/usr/bin/mktemp":
+                stdout = argv[2].replace("XXXXXX", "abc123").encode() + b"\n"
+            if argv[1] == "/usr/bin/tee":
+                self.written = kwargs["input"]
+            if argv[1] == "/bin/cat":
+                stdout = tamper if tamper is not None else self.written
+            return mock.Mock(returncode=0, stdout=stdout)
+
+        path = configure_allowlist.allowlist_path()
+        with mock.patch.object(configure_allowlist, "_check_installed_file"), \
+                mock.patch.object(tempfile, "NamedTemporaryFile") as named_temp, \
+                mock.patch.object(tempfile, "mkdtemp") as mkdtemp, \
+                mock.patch.object(subprocess, "run", side_effect=fake_run):
+            try:
+                configure_allowlist.install_entries(path, ["+14155551234", "a@example.com"])
+            finally:
+                named_temp.assert_not_called()
+                mkdtemp.assert_not_called()
+        return calls
+
+    def test_allowlist_install_feeds_policy_to_root_on_stdin(self) -> None:
+        """No user-writable staging file may exist while sudo waits for a password."""
+        calls = self._run_allowlist_install()
+        path = configure_allowlist.allowlist_path()
+        staged = str(path.with_name(f".{path.name}.abc123"))
+        programs = [call[0][1] for call in calls]
+        self.assertEqual(
+            programs,
+            ["/usr/bin/mktemp", "/usr/bin/tee", "/bin/cat", "/bin/chmod", "/bin/chmod", "/bin/mv", "/bin/rm"],
+        )
+        self.assertEqual(calls[0][0][2], str(path.with_name(f".{path.name}.XXXXXX")))
+        argv, kwargs = calls[1]
+        self.assertEqual(argv, ["/usr/bin/sudo", "/usr/bin/tee", staged])
+        self.assertEqual(
+            kwargs["input"],
+            (configure_allowlist.HEADER + "+14155551234\na@example.com\n").encode(),
+        )
+        self.assertTrue(all(call[0][0] == "/usr/bin/sudo" for call in calls))
+        self.assertEqual(calls[3][0][2:], ["-N", staged])
+        self.assertEqual(calls[5][0][2:], ["-f", staged, str(path)])
+
+    def test_allowlist_install_rejects_mismatched_installed_content(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "does not match"):
+            self._run_allowlist_install(tamper=b"+15550000000\nchat123\n")
+        programs = [argv[1] for argv, _ in self.calls]
+        self.assertNotIn("/bin/mv", programs)
+        self.assertEqual(programs[-1], "/bin/rm")
+
+    def test_allowlist_install_requires_root_owned_regular_file(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="claudecowork-allowlist-test-") as td:
+            product_root = Path(td).resolve()
+            config_dir = product_root / "users" / str(os.getuid()) / "config"
+            config_dir.mkdir(parents=True)
+            allowlist = config_dir / "allowed_chats.txt"
+            with mock.patch.object(configure_allowlist, "PRODUCT_ROOT", product_root), \
+                    mock.patch.object(subprocess, "run") as run:
+                with self.assertRaisesRegex(RuntimeError, "missing"):
+                    configure_allowlist.install_entries(allowlist, ["+14155551234"])
+                allowlist.write_text("user owned\n")
+                if os.getuid() != 0:
+                    with self.assertRaisesRegex(RuntimeError, "root-owned"):
+                        configure_allowlist.install_entries(allowlist, ["+14155551234"])
+                run.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

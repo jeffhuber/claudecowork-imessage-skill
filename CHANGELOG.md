@@ -9,6 +9,7 @@ reported by the `status` action.
 - Security: `install.sh` installs code in `~/Library/Application Support/ClaudeCoworkIMessage/libexec`, not the bridge (re-grant FDA).
 - Security: clone installs require a matching `shared-core.json` (hardened refuses the bridge); policy files are read without following symlinks and never logged.
 - Security: read allowlists decide on the chat, so an allowlisted sender no longer opens unlisted group chats; review labels and send results show only allowlisted contact names; send dialogs name a contact only on an exact E.164/email match; the osascript send script carries the body and recipient as code points, never script text or argv; the automated-message regexes are bounded.
+- Security: `configure_allowlist.py` feeds the policy to `sudo tee` on stdin instead of a user-writable staging file, verifies the root-owned copy, then renames it over the live policy.
 
 ## 1.4.8 - 2026-09-13
 
