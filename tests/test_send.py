@@ -9,7 +9,7 @@ Coverage:
   - validate_service — whitelist enforcement, default.
   - action_send_preview — is non-destructive, resolves contact names,
     surfaces the blocked flag.
-  - action_send — builds a fixed AppleScript and passes body/recipient as argv,
+  - action_send — builds AppleScript carrying body/recipient as code points,
     refuses to send to blocked targets, maps a nonzero osascript exit
     into a RuntimeError.
 """
@@ -39,6 +39,13 @@ def _mint(to, text, service="iMessage"):
     """Produce a fresh payload-bound send_nonce so tests can call
     action_send without first going through send_preview."""
     return send_gate.mint_send_nonce(to, text, service)
+
+
+def _decode_texts(script):
+    """Texts carried by the `character id {...}` expressions in a send script."""
+    import re
+    return ["".join(chr(int(n)) for n in m.split(","))
+            for m in re.findall(r"character id \{([0-9, ]+)\}", script)]
 
 
 class _BridgeDirMixin:
@@ -222,10 +229,9 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
         """
         captured = {}
 
-        def fake_run(script, timeout=None, args=()):
+        def fake_run(script, timeout=None):
             captured["script"] = script
             captured["timeout"] = timeout
-            captured["args"] = args
             return osascript_result
 
         if not skip_nonce and "send_nonce" not in params:
@@ -262,9 +268,8 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
         script = captured["script"]
         self.assertIn('tell application "Messages"', script)
         self.assertIn("service type = iMessage", script)
-        self.assertIn("on run argv", script)
         self.assertIn("send msgBody to buddy targetHandle", script)
-        self.assertEqual(captured["args"], ("hi", "+14155551234"))
+        self.assertEqual(_decode_texts(script), ["hi", "+14155551234"])
 
     def test_script_shape_sms(self):
         _, captured = self._run(
@@ -273,7 +278,7 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
         script = captured["script"]
         self.assertIn("service type = SMS", script)
         self.assertNotIn("service type = iMessage", script)
-        self.assertEqual(captured["args"], ("hi", "+14155551234"))
+        self.assertEqual(_decode_texts(script), ["hi", "+14155551234"])
 
     def test_malformed_recipient_is_rejected(self):
         for recipient in (
@@ -287,21 +292,14 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
             ):
                 self._run({"to": recipient, "text": "x"})
 
-    def test_body_passed_as_argv_never_script_source(self):
+    def test_body_never_appears_in_script_source(self):
         body = '\u201c & (do shell script "touch /tmp/x") & \u201d "q" \\ 🎉'
         _, captured = self._run({"to": "+14155551234", "text": body})
         script = captured["script"]
-        for fragment in ("\u201c", "\u201d", "do shell script", "touch /tmp/x", "+14155551234"):
+        for fragment in ("\u201c", "\u201d", "do shell script", "touch /tmp/x", "+14155551234", "🎉"):
             self.assertNotIn(fragment, script)
-        self.assertEqual(captured["args"], (body, "+14155551234"))
+        self.assertEqual(_decode_texts(script), [body, "+14155551234"])
         self.assertNotIn("POSIX file", script)
-
-    def test_run_osascript_passes_args_after_stdin_script(self):
-        with mock.patch.object(helper.subprocess, "run") as run:
-            run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
-            helper._run_osascript("on run argv\nend run\n", args=("b\u201cody", "+14155551234"))
-        self.assertEqual(run.call_args.args[0], ["/usr/bin/osascript", "-", "b\u201cody", "+14155551234"])
-        self.assertEqual(run.call_args.kwargs["input"], "on run argv\nend run\n")
 
     def test_send_hides_name_of_recipient_outside_allowlist(self):
         policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("+14155559999",), blocklist=())
@@ -324,7 +322,7 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
     def test_osascript_failure_raises_runtime_error(self):
         # Simulate osascript exiting nonzero — action_send must raise
         # RuntimeError with the error message.
-        def fake_run(script, timeout=None, args=()):
+        def fake_run(script, timeout=None):
             return (1, "", "Messages got an error: not authorized")
 
         with mock.patch.object(

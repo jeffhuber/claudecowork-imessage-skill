@@ -1667,15 +1667,20 @@ def validate_service(v: Any) -> str:
 # ---------------------------------------------------------------------------
 # AppleScript shellout (send path only)
 # ---------------------------------------------------------------------------
-def _run_osascript(script: str, timeout: float = OSASCRIPT_TIMEOUT_S,
-                   args: tuple[str, ...] = ()) -> tuple[int, str, str]:
-    """Run `script` via osascript (fed on stdin); `args` reach its `on run argv`
-    handler as data, never as script source. Returns (rc, stdout, stderr).
+def _as_text_expr(s: str) -> str:
+    """AppleScript text expression built from `s`'s code points, so user text
+    is never lexed as script source and never appears in osascript argv."""
+    return "(character id {%s})" % ", ".join(str(ord(c)) for c in s)
+
+
+def _run_osascript(script: str, timeout: float = OSASCRIPT_TIMEOUT_S
+                   ) -> tuple[int, str, str]:
+    """Run `script` via osascript (fed on stdin). Returns (rc, stdout, stderr).
 
     Separated out from the action functions so tests can monkeypatch it.
     """
     r = subprocess.run(
-        ["/usr/bin/osascript", "-", *args],
+        ["/usr/bin/osascript", "-"],
         input=script,
         capture_output=True,
         text=True,
@@ -2504,9 +2509,10 @@ action_send_preview.needs_db = False  # type: ignore[attr-defined]
 def action_send(params, conn, contacts, privacy_policy):
     """Send an iMessage (or SMS via iPhone relay) via AppleScript.
 
-    The message body and recipient are passed to osascript as argv for an
-    `on run argv` handler, so user content is never compiled as AppleScript
-    and there is no tempfile a same-UID process could swap.
+    The script fed to osascript on stdin carries the body and recipient only
+    as `character id {...}` code-point lists (_as_text_expr), so no user text
+    is lexed as AppleScript, none appears in argv, and there is no tempfile a
+    same-UID process could swap.
 
     The `service type` slot is an AppleScript enum, not a string. We pick
     the clause statically from the validated service name so no untrusted
@@ -2554,16 +2560,14 @@ def action_send(params, conn, contacts, privacy_policy):
         svc_clause = "1st service whose service type = SMS"
 
     script = (
-        "on run argv\n"
-        "    set msgBody to item 1 of argv\n"
-        "    set targetHandle to item 2 of argv\n"
-        '    tell application "Messages"\n'
-        f"        set svc to {svc_clause}\n"
-        "        send msgBody to buddy targetHandle of svc\n"
-        "    end tell\n"
-        "end run\n"
+        f"set msgBody to {_as_text_expr(text)}\n"
+        f"set targetHandle to {_as_text_expr(to)}\n"
+        'tell application "Messages"\n'
+        f"    set svc to {svc_clause}\n"
+        "    send msgBody to buddy targetHandle of svc\n"
+        "end tell\n"
     )
-    rc, stdout, stderr = _run_osascript(script, args=(text, to))
+    rc, stdout, stderr = _run_osascript(script)
     if rc != 0:
         raise RuntimeError(
             f"osascript send failed (rc={rc}): "
