@@ -7,10 +7,8 @@ import argparse
 import os
 import pwd
 import re
-import shutil
 import stat
 import subprocess
-import tempfile
 from pathlib import Path
 
 
@@ -83,88 +81,47 @@ def install_entries(path: Path, entries: list[str]) -> None:
     expected_path = allowlist_path()
     if path != expected_path:
         raise RuntimeError("refusing an unexpected policy destination")
-    
-    # Pre-install symlink check: reject if path exists and is a symlink
-    if path.exists():
-        if path.is_symlink():
-            raise RuntimeError("allowlist path must not be a symlink")
-        # Compare abspath vs realpath on the pre-resolve path
-        if os.path.abspath(str(path)) != os.path.realpath(str(path)):
-            raise RuntimeError("allowlist path must not be a symlink")
-    else:
-        # Path doesn't exist yet - verify parent is what we expect
-        parent_canonical = path.parent.resolve(strict=False)
-        if parent_canonical != expected_path.parent.resolve(strict=False):
-            raise RuntimeError("allowlist parent directory mismatch")
-    
-    # Create temp file in a user-owned private directory to avoid replacement race.
-    # In hardened installs, the allowlist parent is root-owned, so we create a
-    # secure staging directory under /tmp with mode 0o700.
-    temp_dir_path = tempfile.mkdtemp(prefix="claudecowork-allowlist-", suffix=".tmp")
-    temp_dir = Path(temp_dir_path)
-    
+    _check_installed_file(path, expected_path)
+
+    # Feed the policy to a root process on stdin; a user-writable staging file
+    # could be rewritten by same-user processes while sudo waits for a password.
+    content = HEADER + "".join(f"{entry}\n" for entry in sorted(set(entries), key=str.casefold))
+    subprocess.run(
+        ["/usr/bin/sudo", "/usr/bin/tee", str(path)],
+        input=content.encode("utf-8"),
+        stdout=subprocess.DEVNULL,
+        check=True,
+    )
+    _check_installed_file(path, expected_path)
+    subprocess.run(["/usr/bin/sudo", "/usr/sbin/chown", "root:wheel", str(path)], check=True)
+    subprocess.run(["/usr/bin/sudo", "/bin/chmod", "600", str(path)], check=True)
+    subprocess.run(["/usr/bin/sudo", "/bin/chmod", "-N", str(path)], check=True)
+    installed = subprocess.run(
+        ["/usr/bin/sudo", "/bin/cat", str(path)], stdout=subprocess.PIPE, check=True
+    ).stdout
+    if installed != content.encode("utf-8"):
+        raise RuntimeError("installed allowlist content does not match the requested entries")
+    subprocess.run(
+        [
+            "/usr/bin/sudo",
+            "/bin/chmod",
+            "+a",
+            f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read",
+            str(path),
+        ],
+        check=True,
+    )
+
+
+def _check_installed_file(path: Path, expected_path: Path) -> None:
     try:
-        fd = os.open(temp_dir, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            metadata = os.fstat(fd)
-            if metadata.st_uid != os.getuid():
-                raise RuntimeError("staging directory must be owned by current user")
-            if stat.S_IMODE(metadata.st_mode) & 0o077:
-                raise RuntimeError("staging directory must not have group/world permissions")
-        finally:
-            os.close(fd)
-        
-        # Write to a tempfile in the private staging directory
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=temp_dir) as handle:
-            handle.write(HEADER)
-            for entry in sorted(set(entries), key=str.casefold):
-                handle.write(f"{entry}\n")
-            temporary = Path(handle.name)
-        subprocess.run(
-            [
-                "/usr/bin/sudo",
-                "/usr/bin/install",
-                "-o",
-                "root",
-                "-g",
-                "wheel",
-                "-m",
-                "600",
-                str(temporary),
-                str(path),
-            ],
-            check=True,
-        )
-        
-        # Post-install verification with lstat: must not be a symlink
-        try:
-            metadata = path.lstat()
-            if not stat.S_ISREG(metadata.st_mode):
-                raise RuntimeError("installed allowlist is not a regular file")
-            if os.path.abspath(str(path)) != os.path.realpath(str(path)):
-                raise RuntimeError("installed allowlist is a symlink")
-            post_install_canonical = path.resolve(strict=True)
-            if post_install_canonical != expected_path.resolve(strict=False):
-                raise RuntimeError("allowlist was not created at expected location")
-        except OSError as e:
-            raise RuntimeError(f"allowlist verification failed: {e}")
-        
-        subprocess.run(["/usr/bin/sudo", "/bin/chmod", "-N", str(path)], check=True)
-        subprocess.run(
-            [
-                "/usr/bin/sudo",
-                "/bin/chmod",
-                "+a",
-                f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read",
-                str(path),
-            ],
-            check=True,
-        )
-    finally:
-        try:
-            shutil.rmtree(temp_dir)
-        except OSError:
-            pass
+        metadata = path.lstat()
+    except FileNotFoundError:
+        raise RuntimeError(f"hardened allowlist missing: {path}")
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
+        raise RuntimeError("allowlist must be a root-owned regular file, not a symlink")
+    if path != expected_path or os.path.abspath(str(path)) != os.path.realpath(str(path)):
+        raise RuntimeError("allowlist path must not traverse a symlink")
 
 
 def main() -> int:
