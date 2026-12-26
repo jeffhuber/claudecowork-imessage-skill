@@ -7,10 +7,9 @@ run on any OS and don't require Messages.app or Automation permission.
 Coverage:
   - validate_send_text — length, empty, control-char rejection, emoji.
   - validate_service — whitelist enforcement, default.
-  - _escape_as_string — AppleScript string-literal escaping.
   - action_send_preview — is non-destructive, resolves contact names,
     surfaces the blocked flag.
-  - action_send — builds the right AppleScript with inline escaped body,
+  - action_send — builds a fixed AppleScript and passes body/recipient as argv,
     refuses to send to blocked targets, maps a nonzero osascript exit
     into a RuntimeError.
 """
@@ -134,32 +133,6 @@ class ValidateServiceTests(unittest.TestCase):
             helper.validate_service("WhatsApp")
 
 
-class EscapeAsStringTests(unittest.TestCase):
-    """AppleScript string-literal escaping. Only `"` and `\\` need escaping."""
-
-    def test_plain(self):
-        self.assertEqual(helper._escape_as_string("hello"), "hello")
-
-    def test_escapes_double_quote(self):
-        self.assertEqual(helper._escape_as_string('she said "hi"'),
-                         'she said \\"hi\\"')
-
-    def test_escapes_backslash(self):
-        # One Python-level backslash → two AppleScript-level.
-        self.assertEqual(helper._escape_as_string("C:\\foo"),
-                         "C:\\\\foo")
-
-    def test_backslash_ordering(self):
-        # Backslash must be escaped BEFORE double-quote, otherwise the
-        # escape sequence for " gets double-escaped. Smoke test.
-        self.assertEqual(helper._escape_as_string('a\\"b'),
-                         'a\\\\\\"b')
-
-    def test_unicode_untouched(self):
-        # AppleScript string literals accept Unicode; we don't try to encode.
-        self.assertEqual(helper._escape_as_string("café 🎉"), "café 🎉")
-
-
 class SendPreviewTests(_BridgeDirMixin, unittest.TestCase):
     """`send_preview` returns the resolved preview dict plus a single-use
     send_nonce. Aside from the nonce file it writes under
@@ -249,9 +222,10 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
         """
         captured = {}
 
-        def fake_run(script, timeout=None):
+        def fake_run(script, timeout=None, args=()):
             captured["script"] = script
             captured["timeout"] = timeout
+            captured["args"] = args
             return osascript_result
 
         if not skip_nonce and "send_nonce" not in params:
@@ -288,10 +262,9 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
         script = captured["script"]
         self.assertIn('tell application "Messages"', script)
         self.assertIn("service type = iMessage", script)
-        self.assertIn('buddy "+14155551234"', script)
-        # Inline escaping: body is embedded directly in the script
-        self.assertIn('set msgBody to "hi"', script)
-        self.assertIn('send msgBody', script)
+        self.assertIn("on run argv", script)
+        self.assertIn("send msgBody to buddy targetHandle", script)
+        self.assertEqual(captured["args"], ("hi", "+14155551234"))
 
     def test_script_shape_sms(self):
         _, captured = self._run(
@@ -300,8 +273,7 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
         script = captured["script"]
         self.assertIn("service type = SMS", script)
         self.assertNotIn("service type = iMessage", script)
-        # Inline escaping: body is embedded directly in the script
-        self.assertIn('set msgBody to "hi"', script)
+        self.assertEqual(captured["args"], ("hi", "+14155551234"))
 
     def test_malformed_recipient_is_rejected(self):
         for recipient in (
@@ -315,23 +287,44 @@ class SendActionTests(_BridgeDirMixin, unittest.TestCase):
             ):
                 self._run({"to": recipient, "text": "x"})
 
-    def test_body_embedded_inline_with_escaping(self):
-        # Verify the body is embedded directly in the AppleScript with
-        # proper escaping (backslash and double-quote).
-        _, captured = self._run(
-            {"to": "+14155551234", "text": 'hello "world" \\test 🎉'},
-        )
+    def test_body_passed_as_argv_never_script_source(self):
+        body = '\u201c & (do shell script "touch /tmp/x") & \u201d "q" \\ 🎉'
+        _, captured = self._run({"to": "+14155551234", "text": body})
         script = captured["script"]
-        # Backslashes and quotes should be escaped
-        self.assertIn('set msgBody to "hello \\"world\\" \\\\test 🎉"', script)
-        # No tempfile references
+        for fragment in ("\u201c", "\u201d", "do shell script", "touch /tmp/x", "+14155551234"):
+            self.assertNotIn(fragment, script)
+        self.assertEqual(captured["args"], (body, "+14155551234"))
         self.assertNotIn("POSIX file", script)
-        self.assertNotIn("tempfile", script.lower())
+
+    def test_run_osascript_passes_args_after_stdin_script(self):
+        with mock.patch.object(helper.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            helper._run_osascript("on run argv\nend run\n", args=("b\u201cody", "+14155551234"))
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/osascript", "-", "b\u201cody", "+14155551234"])
+        self.assertEqual(run.call_args.kwargs["input"], "on run argv\nend run\n")
+
+    def test_send_hides_name_of_recipient_outside_allowlist(self):
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("+14155559999",), blocklist=())
+        params = {"to": "+14155551234", "text": "hi", "send_nonce": _mint("+14155551234", "hi")}
+        with mock.patch.object(helper, "_run_send_confirmation", return_value=True) as confirm, \
+                mock.patch.object(helper, "_run_osascript", return_value=(0, "", "")):
+            result = helper.action_send(params, None, self.contacts, policy)
+        self.assertEqual(result["sent"]["resolved_name"], "")
+        self.assertEqual(confirm.call_args.kwargs["resolved_name"], "Alice Example")
+
+    def test_contact_name_requires_exact_e164_match(self):
+        contacts = {"+15551234567": "Trusted", "5552345678": "Bare NANP", "+447700900123": "UK"}
+        self.assertEqual(helper._resolve_contact_name("+445551234567", contacts), "")
+        self.assertEqual(helper._resolve_contact_name("+445552345678", contacts), "")
+        self.assertEqual(helper._resolve_contact_name("+15551234567", contacts), "Trusted")
+        self.assertEqual(helper._resolve_contact_name("555-234-5678", contacts), "Bare NANP")
+        self.assertEqual(helper._resolve_contact_name("00447700900123", contacts), "UK")
+        self.assertEqual(helper._resolve_contact_name("7700900123", contacts), "")
 
     def test_osascript_failure_raises_runtime_error(self):
         # Simulate osascript exiting nonzero — action_send must raise
         # RuntimeError with the error message.
-        def fake_run(script, timeout=None):
+        def fake_run(script, timeout=None, args=()):
             return (1, "", "Messages got an error: not authorized")
 
         with mock.patch.object(
