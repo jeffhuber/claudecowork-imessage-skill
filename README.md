@@ -213,8 +213,8 @@ Claude will:
 
 *The native confirmation dialog (shown here with example payload from Grok Bot). Cancel is the Return-key default. The same NSAlert is used by all three iMessage helpers (Grok Bot, Claude Cowork, ChatGPT/Codex).*
 
-4. Deliberately click **Send**. The helper invokes `osascript` and removes its
-   UTF-8 body tempfile whether delivery succeeds or fails.
+4. Deliberately click **Send**. The helper invokes `osascript` with the body
+   carried as code points, never as script text, a tempfile, or argv.
 
 ### One-time permission: Automation → Messages
 
