@@ -707,7 +707,7 @@ class HardenedInstallerTests(unittest.TestCase):
         self.assertNotIn("{{INSTALL_ROOT}}", template)
 
     def _run_allowlist_install(self, tamper: bytes | None = None) -> list:
-        calls = []
+        calls = self.calls = []
 
         def fake_run(argv, **kwargs):
             calls.append((argv, kwargs))
@@ -733,20 +733,29 @@ class HardenedInstallerTests(unittest.TestCase):
     def test_allowlist_install_feeds_policy_to_root_on_stdin(self) -> None:
         """No user-writable staging file may exist while sudo waits for a password."""
         calls = self._run_allowlist_install()
-        argv, kwargs = calls[0]
+        path = configure_allowlist.allowlist_path()
+        staged = str(path.with_name(f".{path.name}.new"))
+        programs = [call[0][1] for call in calls]
         self.assertEqual(
-            argv, ["/usr/bin/sudo", "/usr/bin/tee", str(configure_allowlist.allowlist_path())]
+            programs,
+            ["/usr/bin/install", "/usr/bin/tee", "/bin/cat", "/bin/chmod", "/bin/mv", "/bin/rm"],
         )
+        self.assertEqual(calls[0][0][-2:], ["/dev/null", staged])
+        argv, kwargs = calls[1]
+        self.assertEqual(argv, ["/usr/bin/sudo", "/usr/bin/tee", staged])
         self.assertEqual(
             kwargs["input"],
             (configure_allowlist.HEADER + "+14155551234\na@example.com\n").encode(),
         )
         self.assertTrue(all(call[0][0] == "/usr/bin/sudo" for call in calls))
-        self.assertIn("/bin/cat", [call[0][1] for call in calls])
+        self.assertEqual(calls[4][0][2:], ["-f", staged, str(path)])
 
     def test_allowlist_install_rejects_mismatched_installed_content(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "does not match"):
             self._run_allowlist_install(tamper=b"+15550000000\nchat123\n")
+        programs = [argv[1] for argv, _ in self.calls]
+        self.assertNotIn("/bin/mv", programs)
+        self.assertEqual(programs[-1], "/bin/rm")
 
     def test_allowlist_install_requires_root_owned_regular_file(self) -> None:
         with tempfile.TemporaryDirectory(prefix="claudecowork-allowlist-test-") as td:

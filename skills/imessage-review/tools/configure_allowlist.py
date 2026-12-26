@@ -83,34 +83,34 @@ def install_entries(path: Path, entries: list[str]) -> None:
         raise RuntimeError("refusing an unexpected policy destination")
     _check_installed_file(path, expected_path)
 
-    # Feed the policy to a root process on stdin; a user-writable staging file
-    # could be rewritten by same-user processes while sudo waits for a password.
+    # Feed the policy to root on stdin; a user-writable staging file could be
+    # rewritten by same-user processes while sudo waits for a password. The
+    # root-owned sibling is verified, then renamed over the live policy.
     content = HEADER + "".join(f"{entry}\n" for entry in sorted(set(entries), key=str.casefold))
-    subprocess.run(
-        ["/usr/bin/sudo", "/usr/bin/tee", str(path)],
-        input=content.encode("utf-8"),
-        stdout=subprocess.DEVNULL,
-        check=True,
-    )
+    staged = str(path.with_name(f".{path.name}.new"))
+    sudo = "/usr/bin/sudo"
+    user = pwd.getpwuid(os.getuid()).pw_name
+    try:
+        subprocess.run(
+            [sudo, "/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "600", "/dev/null", staged],
+            check=True,
+        )
+        subprocess.run(
+            [sudo, "/usr/bin/tee", staged],
+            input=content.encode("utf-8"),
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+        installed = subprocess.run(
+            [sudo, "/bin/cat", staged], stdout=subprocess.PIPE, check=True
+        ).stdout
+        if installed != content.encode("utf-8"):
+            raise RuntimeError("staged allowlist content does not match the requested entries")
+        subprocess.run([sudo, "/bin/chmod", "+a", f"user:{user} allow read", staged], check=True)
+        subprocess.run([sudo, "/bin/mv", "-f", staged, str(path)], check=True)
+    finally:
+        subprocess.run([sudo, "/bin/rm", "-f", staged], check=False)
     _check_installed_file(path, expected_path)
-    subprocess.run(["/usr/bin/sudo", "/usr/sbin/chown", "root:wheel", str(path)], check=True)
-    subprocess.run(["/usr/bin/sudo", "/bin/chmod", "600", str(path)], check=True)
-    subprocess.run(["/usr/bin/sudo", "/bin/chmod", "-N", str(path)], check=True)
-    installed = subprocess.run(
-        ["/usr/bin/sudo", "/bin/cat", str(path)], stdout=subprocess.PIPE, check=True
-    ).stdout
-    if installed != content.encode("utf-8"):
-        raise RuntimeError("installed allowlist content does not match the requested entries")
-    subprocess.run(
-        [
-            "/usr/bin/sudo",
-            "/bin/chmod",
-            "+a",
-            f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read",
-            str(path),
-        ],
-        check=True,
-    )
 
 
 def _check_installed_file(path: Path, expected_path: Path) -> None:
