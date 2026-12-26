@@ -87,14 +87,16 @@ def install_entries(path: Path, entries: list[str]) -> None:
     # rewritten by same-user processes while sudo waits for a password. The
     # root-owned sibling is verified, then renamed over the live policy.
     content = HEADER + "".join(f"{entry}\n" for entry in sorted(set(entries), key=str.casefold))
-    staged = str(path.with_name(f".{path.name}.new"))
     sudo = "/usr/bin/sudo"
     user = pwd.getpwuid(os.getuid()).pw_name
+    staged = subprocess.run(
+        [sudo, "/usr/bin/mktemp", str(path.with_name(f".{path.name}.XXXXXX"))],
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout.decode("utf-8").strip()
+    if Path(staged).parent != path.parent:
+        raise RuntimeError("unexpected allowlist staging location")
     try:
-        subprocess.run(
-            [sudo, "/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "600", "/dev/null", staged],
-            check=True,
-        )
         subprocess.run(
             [sudo, "/usr/bin/tee", staged],
             input=content.encode("utf-8"),

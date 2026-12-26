@@ -712,6 +712,8 @@ class HardenedInstallerTests(unittest.TestCase):
         def fake_run(argv, **kwargs):
             calls.append((argv, kwargs))
             stdout = b""
+            if argv[1] == "/usr/bin/mktemp":
+                stdout = argv[2].replace("XXXXXX", "abc123").encode() + b"\n"
             if argv[1] == "/usr/bin/tee":
                 self.written = kwargs["input"]
             if argv[1] == "/bin/cat":
@@ -734,13 +736,13 @@ class HardenedInstallerTests(unittest.TestCase):
         """No user-writable staging file may exist while sudo waits for a password."""
         calls = self._run_allowlist_install()
         path = configure_allowlist.allowlist_path()
-        staged = str(path.with_name(f".{path.name}.new"))
+        staged = str(path.with_name(f".{path.name}.abc123"))
         programs = [call[0][1] for call in calls]
         self.assertEqual(
             programs,
-            ["/usr/bin/install", "/usr/bin/tee", "/bin/cat", "/bin/chmod", "/bin/mv", "/bin/rm"],
+            ["/usr/bin/mktemp", "/usr/bin/tee", "/bin/cat", "/bin/chmod", "/bin/mv", "/bin/rm"],
         )
-        self.assertEqual(calls[0][0][-2:], ["/dev/null", staged])
+        self.assertEqual(calls[0][0][2], str(path.with_name(f".{path.name}.XXXXXX")))
         argv, kwargs = calls[1]
         self.assertEqual(argv, ["/usr/bin/sudo", "/usr/bin/tee", staged])
         self.assertEqual(
